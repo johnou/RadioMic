@@ -83,7 +83,7 @@ void VerifyProtocol(HANDLE driver)
     }
 
     std::array<char, (RADIOMIC_MAX_WRITE_FRAMES + 1) * sizeof(int16_t)> invalid{};
-    for (const DWORD length : {1u, static_cast<DWORD>(invalid.size())}) {
+    for (const DWORD length : {DWORD{1}, static_cast<DWORD>(invalid.size())}) {
         DWORD bytes = 0;
         if (WriteFile(driver, invalid.data(), length, &bytes, nullptr) ||
             GetLastError() != ERROR_INVALID_PARAMETER) {
