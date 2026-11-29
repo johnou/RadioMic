@@ -1,6 +1,6 @@
 # RadioMic
 
-RadioMic turns speech into an old handheld-radio transmission. Callers hear the voice and a short squelch when you stop talking. Both apps use the same C processor and publish **RadioMic Microphone** as a recording input.
+RadioMic turns speech into an old handheld-radio transmission. Callers hear the voice and a short squelch when you stop talking. Both apps use the same C processor. macOS publishes **RadioMic Microphone**. Windows sends processed audio to VB-CABLE.
 
 ## macOS
 
@@ -35,29 +35,21 @@ sudo /Applications/RadioMic.app/Contents/Resources/uninstall
 
 ## Windows 11 x64
 
-Windows builds are experimental. Source and packaging tools are available locally. A public installer requires Microsoft driver signing and hardware qualification.
+1. Install the standard **VB-CABLE** package from VB-Audio. Extract the ZIP, run its setup as administrator and restart Windows. One cable is enough. VB-CABLE is donationware. [Official download](https://vb-audio.com/Cable/)
+2. If you installed the earlier RadioMic driver edition, quit RadioMic and uninstall it under **Settings → Apps → Installed apps** first. Follow any restart prompt.
+3. Install `RadioMic-x64.exe`, open **RadioMic** from Start, choose your physical mic in the tray menu and press **Start**. RadioMic automatically sends processed speech to **CABLE Input (VB-Audio Virtual Cable)**.
+4. In Discord, open **Voice & Video** and select **CABLE Output (VB-Audio Virtual Cable)** as the input. Keep headphones or speakers selected for Windows and Discord playback so desktop audio stays out of your call.
 
-Install the RadioMic package, open **RadioMic** from Start, pick your microphone in the tray menu, and start processing. Choose **RadioMic Microphone** in the call app. If Windows blocks capture, enable microphone access for desktop apps under **Settings → Privacy & security → Microphone**. The installer registers one WaveRT capture endpoint. RadioMic needs no virtual cable utility.
+If the cable is missing, the tray menu links to VB-Audio. Enable **CABLE Input** in Windows playback devices if disabled, then choose **Retry connection**. For blocked microphone access, enable desktop apps under **Settings → Privacy & security → Microphone**. The RadioMic installer contains only the tray app. You can uninstall it separately from VB-CABLE.
 
-Build in an x64 Visual Studio Developer PowerShell with the Windows SDK and WDK 10.0.26100.0, Git, Rust's `x86_64-pc-windows-msvc` target and Inno Setup 6.3 or later.
+Build from the repository root in an x64 Visual Studio Developer PowerShell with Rust, the Windows SDK and Inno Setup 6.3 or later.
 
 ```powershell
-.\windows\driver\Build-Driver.ps1
 cargo test --locked --manifest-path windows/app/Cargo.toml
-cmake -S Tests/PortableDSP -B dist/parity
-cmake --build dist/parity --config Release
-ctest --test-dir dist/parity -C Release --output-on-failure
+.\windows\package\build.ps1 -Unsigned
 ```
 
-For a development installer, supply the **test-signed driver package** from your configured test machine. The test build targets an isolated Windows driver test environment. For distribution, supply a **Microsoft-signed driver package** and an Authenticode certificate for the app and installer. The packaging script checks the catalog against the driver and INF. [Microsoft driver signing](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/driver-signing-offerings)
-
-```powershell
-.\windows\package\build.ps1 -TestPackage -DriverDir C:\RadioMic\test-signed
-.\windows\package\build.ps1 -DriverDir C:\RadioMic\release-signed `
-    -CertificateSHA1 $env:RADIOMIC_CERT -TimestampUrl $env:RADIOMIC_TIMESTAMP_URL
-```
-
-Installers appear under `dist/windows`. Quit the tray app before upgrading. To remove it, choose **Settings → Apps → Installed apps → RadioMic → Uninstall**. To roll back, uninstall the current version and run the previously signed installer.
+The installer is written to `dist/windows/RadioMic-x64.exe`. To sign the app and installer, pass `-CertificateSHA1` and `-TimestampUrl` instead of `-Unsigned`.
 
 ## Adjust the sound
 
@@ -75,7 +67,7 @@ The voice stays live between phrases. The detector measures the physical mic bef
 | --- | --- |
 | Shared C DSP | Downstream of microphone capture. Shapes the voice, detects phrase endings, and synthesizes the squelch. |
 | Mac menu-bar app and HAL plug-in | Swift selects the built-in mic and clocks a private aggregate. Stereo output goes to the driver's hidden feeder with drift correction. The public input reads timestamped 48 kHz frames. Both channels carry the processed mono signal. The driver runs in user space. |
-| Windows tray app and WaveRT driver | Rust captures with WASAPI, downmixes, processes speech and adjusts the resampling ratio using driver queue depth. The single producer writes 48 kHz mono PCM16. A kernel-mode capture driver publishes the recording endpoint. |
+| Windows tray app | Rust captures the physical mic with WASAPI, downmixes and processes speech, then writes it to VB-CABLE in stereo. Render buffer depth drives clock correction between devices. |
 
 ## Verification
 
@@ -95,15 +87,4 @@ For a listening check, start RadioMic, open **QuickTime Player → New Audio Rec
 
 Run the **Build installers** workflow manually from the GitHub Actions tab to build and upload installers. The macOS package uses ad hoc app and driver signatures and has no installer signature or notarization.
 
-The Windows artifact is a development installer. Each workflow run signs its driver with a new test certificate. If setup reports `0x800B0109`, Windows does not trust the signing root. Download and extract the full `RadioMic-windows-x64-test-signed` artifact from the RadioMic Actions run that produced your installer.
-
-On your Windows **test PC**, open PowerShell as Administrator in the extracted artifact's top-level folder. Import that build's certificate into both Local Machine stores, then rerun setup. [Microsoft test certificate instructions](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/installing-a-test-certificate-on-a-test-computer)
-
-```powershell
-$cert = (Resolve-Path '.\windows\driver\dist\RadioMic-CI-Test.cer' -ErrorAction Stop).Path
-Import-Certificate -FilePath $cert -CertStoreLocation Cert:\LocalMachine\Root -ErrorAction Stop
-Import-Certificate -FilePath $cert -CertStoreLocation Cert:\LocalMachine\TrustedPublisher -ErrorAction Stop
-& '.\dist\windows\RadioMic-test-x64.exe'
-```
-
-Loading this driver also requires Windows test-signing mode and a restart after enabling it. Secure Boot policy can block test-signing mode. For a regular Windows PC with Secure Boot enabled, use a release with a Microsoft-signed driver. [Microsoft test-signing documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/the-testsigning-boot-configuration-option)
+The Windows artifact, `RadioMic-windows-x64`, contains the unsigned RadioMic app installer. VB-CABLE is installed separately.

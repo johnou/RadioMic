@@ -1,5 +1,7 @@
 # RadioMic virtual microphone plan
 
+The Windows sections below document the 1.1.0 driver prototype. Windows 1.2.0 routes audio through VB-CABLE. See the [current Windows setup](../README.md#windows-11-x64).
+
 Ship one installer per platform. A user installs RadioMic, presses **Start**, and selects **RadioMic Microphone** in a call app or system input settings. The caller hears the handheld-radio voice and end-of-talk squelch. Ordinary playback goes to the user's chosen speakers or headphones. Neither platform requires a separate virtual cable installation.
 
 **First milestone:** On the M4, install a prototype virtual microphone and record a known phrase through it with BlackHole absent. Build the Windows version after this path works. Start Windows signing enrollment in parallel.
@@ -65,4 +67,4 @@ Release macOS once its gates pass. Release Windows once its hardware and signing
 | Windows timing | Four simulated 30-minute runs at 44.1 and 48 kHz with ±500 ppm clock skew and two readers produced zero steady-state underruns or overflows. The largest first-to-last marker delay change was 4.77 ms. Hardware scheduling and real calls remain open. |
 | Windows packaging | Inno Setup compiled the installer script using an intentionally invalid catalog as a packaging fixture. Production packaging checks the catalog against both the INF and SYS. Distribution still needs a Microsoft-signed driver and a native x64 install, upgrade and uninstall run. |
 
-For live Windows checks, the [driver test instructions](../windows/driver/README.md) cover simultaneous recording, producer death, writer exclusion, and session changes. For the Mac package and the aggregate-route probe, see [setup and verification](../README.md).
+For live Windows checks, the [driver test instructions](https://github.com/johnou/RadioMic/blob/f79f3da/windows/driver/README.md) cover simultaneous recording, producer death, writer exclusion, and session changes. For the Mac package and the aggregate-route probe, see [setup and verification](../README.md).

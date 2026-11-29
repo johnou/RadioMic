@@ -33,6 +33,20 @@ pub fn classify(
     }
 }
 
+pub fn is_cable_input(name: &str, description: &str, adapter: &str) -> bool {
+    // Windows exposes the endpoint label and adapter separately, and also
+    // combines them in its default display name. Users can rename that name.
+    let cable = "VB-Audio Virtual Cable";
+    let label = name.split('(').next().unwrap_or(name).trim();
+    let cable_label = label.eq_ignore_ascii_case("CABLE Input")
+        || description.eq_ignore_ascii_case("CABLE Input");
+    let branded = adapter.eq_ignore_ascii_case(cable)
+        || name
+            .to_ascii_lowercase()
+            .ends_with("(vb-audio virtual cable)");
+    cable_label && branded
+}
+
 fn known_virtual_name(name: &str) -> bool {
     let name = name.trim().to_ascii_lowercase();
     let label = name
@@ -49,6 +63,27 @@ fn known_virtual_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identifies_only_the_standard_vb_cable_render_endpoint() {
+        assert!(is_cable_input(
+            "CABLE Input (VB-Audio Virtual Cable)",
+            "",
+            ""
+        ));
+        assert!(is_cable_input(
+            "Renamed",
+            "CABLE Input",
+            "VB-Audio Virtual Cable"
+        ));
+        assert!(!is_cable_input(
+            "CABLE Output (VB-Audio Virtual Cable)",
+            "",
+            ""
+        ));
+        assert!(!is_cable_input("CABLE Input (USB Headphones)", "", ""));
+        assert!(!is_cable_input("CABLE-A Input (VB-Audio Cable A)", "", ""));
+    }
 
     #[test]
     fn rejects_radio_loopbacks_and_known_cables() {

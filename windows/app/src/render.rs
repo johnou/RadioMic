@@ -86,15 +86,11 @@ struct ClockCorrection {
 }
 
 impl ClockCorrection {
-    fn observe(&mut self, queued: i32, target: u32, readers: u32, elapsed_secs: f64) -> usize {
-        if readers == 0 {
-            *self = Self::default();
-            return 0;
-        }
+    fn observe(&mut self, queued: u32, target: u32, elapsed_secs: f64) -> usize {
         let target = i64::from(target);
         let queued = i64::from(queued);
-        if !self.active || queued < -(PACKET_FRAMES as i64) {
-            let prime_frames = (target - queued.max(0)).clamp(0, target) as usize;
+        if !self.active || queued == 0 {
+            let prime_frames = (target - queued).max(0) as usize;
             self.integrator = 0.0;
             self.adjustment = 0.0;
             self.active = true;
@@ -138,21 +134,8 @@ impl PcmStream {
         self.clock = ClockCorrection::default();
     }
 
-    pub fn has_reader(&self) -> bool {
-        self.clock.active
-    }
-
-    pub fn observe_queue(
-        &mut self,
-        queued: i32,
-        target: u32,
-        readers: u32,
-        elapsed_secs: f64,
-    ) -> usize {
-        if readers == 0 && self.has_reader() {
-            self.reset();
-        }
-        self.clock.observe(queued, target, readers, elapsed_secs)
+    pub fn observe_queue(&mut self, queued: u32, target: u32, elapsed_secs: f64) -> usize {
+        self.clock.observe(queued, target, elapsed_secs)
     }
 
     pub fn push<E>(
@@ -237,7 +220,7 @@ mod tests {
                 let input_len = available - previous_input;
                 previous_input = available;
                 let prime = if tick % 4 == 1 {
-                    stream.observe_queue(queued, 960, 1, 0.04)
+                    stream.observe_queue(queued.max(0) as u32, 960, 0.04)
                 } else {
                     0
                 };
@@ -264,8 +247,8 @@ mod tests {
     fn reset_discards_partial_audio_and_old_clock_correction() {
         let mut stream = PcmStream::new(48_000);
         stream.push(&[0.5; 90], |_| Err(())).unwrap();
-        assert_eq!(stream.observe_queue(0, 960, 1, 0.01), 960);
-        stream.observe_queue(1_800, 960, 1, 0.01);
+        assert_eq!(stream.observe_queue(0, 960, 0.01), 960);
+        stream.observe_queue(1_800, 960, 0.01);
         stream.reset();
         assert_eq!(stream.clock.adjustment, 0.0);
         let mut packets = 0;
@@ -280,24 +263,11 @@ mod tests {
     }
 
     #[test]
-    fn losing_last_reader_discards_partial_packet_before_new_reader() {
+    fn underrun_reprimes_the_render_buffer() {
         let mut stream = PcmStream::new(48_000);
-        assert!(!stream.has_reader());
-        assert_eq!(stream.observe_queue(0, 960, 1, 0.01), 960);
-        assert!(stream.has_reader());
-        stream.push(&[0.5; 90], |_| Err(())).unwrap();
-        assert_eq!(stream.observe_queue(0, 960, 0, 0.04), 0);
-        assert!(!stream.has_reader());
-        assert_eq!(stream.observe_queue(0, 960, 1, 0.01), 960);
-        let mut packets = 0;
-        stream
-            .push(&[0.0; PACKET_FRAMES], |packet| {
-                assert_eq!(packet, &[0; PACKET_BYTES]);
-                packets += 1;
-                Ok::<(), ()>(())
-            })
-            .unwrap();
-        assert_eq!(packets, 1);
+        assert_eq!(stream.observe_queue(240, 960, 0.04), 720);
+        assert_eq!(stream.observe_queue(900, 960, 0.04), 0);
+        assert_eq!(stream.observe_queue(0, 960, 0.04), 960);
     }
 
     #[test]

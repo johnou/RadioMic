@@ -1,5 +1,5 @@
+mod cable;
 mod capture;
-mod producer;
 mod settings;
 mod tray;
 mod worker;

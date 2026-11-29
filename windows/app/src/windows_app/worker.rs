@@ -4,17 +4,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use windows::core::{w, Error, HRESULT};
-use windows::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SHARING_VIOLATION,
-    E_ACCESSDENIED, HANDLE, WAIT_FAILED,
-};
+use windows::Win32::Foundation::{E_ACCESSDENIED, HANDLE, WAIT_FAILED};
 use windows::Win32::Media::Audio::{AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_RESOURCES_INVALIDATED};
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, WaitForMultipleObjects,
 };
 
+use super::cable::Cable;
 use super::capture::{Capture, Com, Endpoint, EndpointList};
-use super::producer::Producer;
 use super::settings::Settings;
 use super::Event;
 use crate::render::{Dsp, PcmStream, Tuning};
@@ -30,17 +27,14 @@ pub enum Status {
     Stopped,
     Connecting,
     WaitingForAudio,
-    Ready,
     OnAir,
     Sleeping,
     SessionInactive,
     NoInput,
     SelectInput,
     SelectedInputMissing,
-    NoDriver,
-    DriverBusy,
-    DriverDenied,
-    DriverUnavailable,
+    NoCable,
+    CableUnavailable,
     InputDenied,
     InputUnavailable,
     AudioServiceUnavailable,
@@ -53,17 +47,14 @@ impl Status {
             Self::Stopped => "Stopped",
             Self::Connecting => "Connecting",
             Self::WaitingForAudio => "Waiting for audio from microphone",
-            Self::Ready => "Ready. Select RadioMic Microphone in your call app.",
-            Self::OnAir => "On air",
+            Self::OnAir => "Sending to VB-CABLE. Select CABLE Output in your call app.",
             Self::Sleeping => "Paused while Windows sleeps",
             Self::SessionInactive => "Paused while this Windows session is inactive",
             Self::NoInput => "No input microphone found",
             Self::SelectInput => "Choose an input microphone from the tray menu",
             Self::SelectedInputMissing => "Selected microphone disconnected",
-            Self::NoDriver => "RadioMic Microphone driver missing",
-            Self::DriverBusy => "RadioMic Microphone is already in use by another producer",
-            Self::DriverDenied => "RadioMic Microphone requires the active local Windows session",
-            Self::DriverUnavailable => "RadioMic Microphone driver unavailable. Retrying.",
+            Self::NoCable => "VB-CABLE missing or disabled. Install or enable CABLE Input.",
+            Self::CableUnavailable => "Could not open VB-CABLE. Retrying.",
             Self::InputDenied => "Microphone access blocked. Check Windows privacy settings.",
             Self::InputUnavailable => "Input microphone unavailable. Retrying.",
             Self::AudioServiceUnavailable => "Windows Audio service unavailable. Retrying.",
@@ -75,6 +66,7 @@ impl Status {
 #[derive(Clone, Default)]
 pub struct Snapshot {
     pub status: Status,
+    pub cable_missing: bool,
     pub active_endpoint: Option<String>,
     pub endpoints: Vec<Endpoint>,
 }
@@ -152,7 +144,8 @@ impl Drop for AudioPriority {
 }
 
 struct Route {
-    producer: Producer,
+    cable: Cable,
+    cable_id: String,
     capture: Capture,
     dsp: Dsp,
     pcm: PcmStream,
@@ -168,20 +161,6 @@ fn error_code(error: &anyhow::Error) -> Option<HRESULT> {
     error.downcast_ref::<Error>().map(Error::code)
 }
 
-fn producer_failure(error: anyhow::Error) -> Status {
-    match error_code(&error) {
-        Some(code)
-            if code == ERROR_FILE_NOT_FOUND.to_hresult()
-                || code == ERROR_PATH_NOT_FOUND.to_hresult() =>
-        {
-            Status::NoDriver
-        }
-        Some(code) if code == ERROR_SHARING_VIOLATION.to_hresult() => Status::DriverBusy,
-        Some(code) if code == ERROR_ACCESS_DENIED.to_hresult() => Status::DriverDenied,
-        _ => Status::DriverUnavailable,
-    }
-}
-
 fn capture_failure(error: anyhow::Error) -> Status {
     match error_code(&error) {
         Some(E_ACCESSDENIED) => Status::InputDenied,
@@ -194,13 +173,18 @@ fn capture_failure(error: anyhow::Error) -> Status {
 
 impl Route {
     fn connect(list: &EndpointList, endpoint: &Endpoint, tuning: Tuning) -> Result<Self, Status> {
-        let producer = Producer::open().map_err(producer_failure)?;
+        let cable_id = list.cable_id.as_deref().ok_or(Status::NoCable)?;
+        let cable = list
+            .device(cable_id)
+            .and_then(|device| Cable::open(&device))
+            .map_err(|_| Status::CableUnavailable)?;
         let capture = list.open(endpoint).map_err(capture_failure)?;
         let rate = capture.sample_rate();
         let mut dsp = Dsp::new(rate).ok_or(Status::InputUnavailable)?;
         dsp.configure(tuning);
         Ok(Self {
-            producer,
+            cable,
+            cable_id: cable_id.to_owned(),
             capture,
             dsp,
             pcm: PcmStream::new(rate),
@@ -219,7 +203,7 @@ impl Route {
             return Err(Status::WaitingForAudio);
         }
         if gap >= EMPTY && !self.empty {
-            self.producer.clear().map_err(producer_failure)?;
+            self.cable.clear().map_err(|_| Status::CableUnavailable)?;
             self.dsp.reset();
             self.pcm.reset();
             self.last_feedback = None;
@@ -232,7 +216,7 @@ impl Route {
             self.last_audio = now;
             self.empty = false;
             if frames.discontinuity {
-                self.producer.clear().map_err(producer_failure)?;
+                self.cable.clear().map_err(|_| Status::CableUnavailable)?;
                 self.dsp.reset();
                 self.pcm.reset();
                 self.last_feedback = None;
@@ -240,30 +224,25 @@ impl Route {
             let elapsed = self
                 .last_feedback
                 .map_or(FEEDBACK, |last| now.duration_since(last));
-            // Prime before sending the first speech packet. While idle, a recorder can
-            // join between scheduled feedback checks.
-            if !self.pcm.has_reader() || elapsed >= FEEDBACK {
+            if self.last_feedback.is_none() || elapsed >= FEEDBACK {
                 self.last_feedback = Some(now);
-                let status = self.producer.status().map_err(producer_failure)?;
+                let padding = self.cable.padding().map_err(|_| Status::CableUnavailable)?;
                 let prime = self.pcm.observe_queue(
-                    status.queued,
-                    status.target,
-                    status.readers,
+                    padding,
+                    self.cable.target_padding,
                     elapsed.min(EMPTY).as_secs_f64(),
                 );
-                self.producer.prime(prime).map_err(producer_failure)?;
+                self.cable
+                    .prime(prime)
+                    .map_err(|_| Status::CableUnavailable)?;
             }
             self.dsp.process(frames.mono);
-            if self.pcm.has_reader() {
-                self.pcm
-                    .push(frames.mono, |packet| self.producer.write(packet))
-                    .map_err(producer_failure)?;
-            }
+            self.pcm
+                .push(frames.mono, |packet| self.cable.write(packet))
+                .map_err(|_| Status::CableUnavailable)?;
         }
         self.activity = if self.empty {
             Status::WaitingForAudio
-        } else if !self.pcm.has_reader() {
-            Status::Ready
         } else {
             Status::OnAir
         };
@@ -347,6 +326,9 @@ fn run(
                         let selected = list.choose(settings.endpoint.as_deref());
                         if route.as_ref().map(|route| route.endpoint.id.as_str())
                             != selected.map(|endpoint| endpoint.id.as_str())
+                            || route.as_ref().is_some_and(|route| {
+                                Some(&route.cable_id) != list.cable_id.as_ref()
+                            })
                         {
                             route = None;
                         }
@@ -371,7 +353,9 @@ fn run(
                             }
                         }
                     }
-                    snapshot.lock().unwrap().endpoints = list.endpoints;
+                    let mut state = snapshot.lock().unwrap();
+                    state.cable_missing = list.cable_id.is_none();
+                    state.endpoints = list.endpoints;
                 }
                 Err(_) => {
                     snapshot.lock().unwrap().endpoints.clear();

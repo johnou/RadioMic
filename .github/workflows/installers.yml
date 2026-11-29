@@ -23,19 +23,13 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows x64 test installer
+    name: Windows x64 installer
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Add Windows SDK tools to PATH
-        shell: pwsh
-        run: |
-          $sdkBin = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.26100.0\x64"
-          if (!(Test-Path "$sdkBin\signtool.exe")) { throw "Windows SDK signtool missing" }
-          $sdkBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Test audio core
         shell: pwsh
         run: |
@@ -47,42 +41,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir dist/parity -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build driver
-        timeout-minutes: 15
+      - name: Build installer
         shell: pwsh
-        run: .\windows\driver\Build-Driver.ps1
-      - name: Create and trust test certificate
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $driver = (Resolve-Path windows/driver/dist).Path
-          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=RadioMic CI Test" -CertStoreLocation Cert:\CurrentUser\My
-          Export-Certificate -Cert $cert -FilePath "$driver\RadioMic-CI-Test.cer" | Out-Null
-          Write-Host 'Importing test certificate into local-machine Root store'
-          Import-Certificate -FilePath "$driver\RadioMic-CI-Test.cer" -CertStoreLocation Cert:\LocalMachine\Root -Confirm:$false | Out-Null
-          Write-Host 'Importing test certificate into local-machine TrustedPublisher store'
-          Import-Certificate -FilePath "$driver\RadioMic-CI-Test.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPublisher -Confirm:$false | Out-Null
-          Write-Host 'Test certificate trusted on this runner'
-          "RADIOMIC_TEST_CERT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Sign driver and build installer
-        timeout-minutes: 15
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $driver = (Resolve-Path windows/driver/dist).Path
-          signtool sign /fd SHA256 /sha1 $env:RADIOMIC_TEST_CERT "$driver\RadioMicMic.sys"
-          if ($LASTEXITCODE -ne 0) { throw 'Driver signing failed' }
-          $inf2cat = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.26100.0\x86\Inf2Cat.exe"
-          & $inf2cat "/driver:$driver" /os:10_CO_X64,10_NI_X64,10_GE_X64 /uselocaltime
-          if ($LASTEXITCODE -ne 0) { throw 'Catalog generation failed' }
-          signtool sign /fd SHA256 /sha1 $env:RADIOMIC_TEST_CERT "$driver\RadioMicMic.cat"
-          if ($LASTEXITCODE -ne 0) { throw 'Catalog signing failed' }
-          .\windows\package\build.ps1 -TestPackage -DriverDir $driver
+        run: .\windows\package\build.ps1 -Unsigned
       - uses: actions/upload-artifact@v4
         with:
-          name: RadioMic-windows-x64-test-signed
-          path: |
-            dist/windows/RadioMic-test-x64.exe
-            windows/driver/dist/RadioMic-CI-Test.cer
+          name: RadioMic-windows-x64
+          path: dist/windows/RadioMic-x64.exe
           if-no-files-found: error

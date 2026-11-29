@@ -23,7 +23,7 @@ use windows::Win32::UI::Shell::PropertiesSystem::{
 
 use super::{wide, Event};
 use crate::audio::{Encoding, MixFormat};
-use crate::input_device::{classify, is_virtual_parent, Eligibility};
+use crate::input_device::{classify, is_cable_input, is_virtual_parent, Eligibility};
 
 const RADIOMIC_ENDPOINT: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xa77b7102_6f95_4b0c_8988_9b65c7b70cd8),
@@ -150,6 +150,7 @@ pub struct EndpointList {
     enumerator: IMMDeviceEnumerator,
     pub endpoints: Vec<Endpoint>,
     default_id: Option<String>,
+    pub cable_id: Option<String>,
 }
 
 impl EndpointList {
@@ -191,7 +192,27 @@ impl EndpointList {
                         .iter()
                         .any(|endpoint| endpoint.automatic && endpoint.id == *id)
                 });
+            let render = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            let mut cable_id = None;
+            for index in 0..render.GetCount()? {
+                let Ok(device) = render.Item(index) else {
+                    continue;
+                };
+                let Ok(store) = device.OpenPropertyStore(STGM_READ) else {
+                    continue;
+                };
+                let property = |key| property_string(&store, key).unwrap_or_default();
+                if is_cable_input(
+                    &property(&PKEY_Device_FriendlyName),
+                    &property(&PKEY_Device_DeviceDesc),
+                    &property(&PKEY_DeviceInterface_FriendlyName),
+                ) {
+                    cable_id = Some(endpoint_id(&device)?);
+                    break;
+                }
+            }
             Ok(Self {
+                cable_id,
                 enumerator,
                 endpoints,
                 default_id,
@@ -206,10 +227,13 @@ impl EndpointList {
         }
     }
 
+    pub fn device(&self, id: &str) -> Result<IMMDevice> {
+        let id = wide(id);
+        Ok(unsafe { self.enumerator.GetDevice(PCWSTR(id.as_ptr()))? })
+    }
+
     pub fn open(&self, endpoint: &Endpoint) -> Result<Capture> {
-        let id = wide(&endpoint.id);
-        let device = unsafe { self.enumerator.GetDevice(PCWSTR(id.as_ptr()))? };
-        Capture::open(&device)
+        Capture::open(&self.device(&endpoint.id)?)
     }
 }
 

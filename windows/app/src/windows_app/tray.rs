@@ -280,11 +280,12 @@ impl Tray {
                 self.worker.send(Command::Enable(enabled));
             }
             Action::Retry => self.worker.send(Command::Retry),
-            Action::PrivacySettings => unsafe {
+            Action::Open(url) => unsafe {
+                let url = wide(url);
                 ShellExecuteW(
                     hwnd,
                     w!("open"),
-                    w!("ms-settings:privacy-microphone"),
+                    PCWSTR(url.as_ptr()),
                     None,
                     None,
                     SW_SHOWNORMAL,
@@ -420,7 +421,7 @@ enum Action {
     Threshold(i32),
     Release(u32),
     Retry,
-    PrivacySettings,
+    Open(&'static str),
     Quit,
 }
 
@@ -436,6 +437,14 @@ fn build_menu(
     if let Some(name) = &snapshot.active_endpoint {
         menu.label(&name.replace('&', "&&"))?;
     }
+    if snapshot.cable_missing {
+        menu.action(
+            &mut actions,
+            "Get VB-CABLE from VB-Audio…",
+            Action::Open("https://vb-audio.com/Cable/"),
+            false,
+        )?;
+    }
     if !saved {
         menu.label("Could not save settings for next launch")?;
     }
@@ -448,7 +457,7 @@ fn build_menu(
     if enabled
         && !matches!(
             snapshot.status,
-            Status::Ready | Status::OnAir | Status::Sleeping | Status::SessionInactive
+            Status::OnAir | Status::Sleeping | Status::SessionInactive
         )
     {
         menu.action(&mut actions, "&Retry connection", Action::Retry, false)?;
@@ -553,7 +562,7 @@ fn build_menu(
     menu.action(
         &mut actions,
         "Microphone &privacy settings…",
-        Action::PrivacySettings,
+        Action::Open("ms-settings:privacy-microphone"),
         false,
     )?;
     menu.action(&mut actions, "&Quit RadioMic", Action::Quit, false)?;
