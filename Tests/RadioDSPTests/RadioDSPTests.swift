@@ -79,13 +79,27 @@ final class RadioDSPTests: XCTestCase {
         }
     }
 
-    func testReleaseHasNoSustainedPitchInAudibleWindows() throws {
+    func testReleaseSwellsIntoBroadbandSquelchWithoutSustainedPitch() throws {
         for rate in [44_100, 48_000, 96_000] {
             let input = tone(0.15, rate: rate) + quiet(0.75, rate: rate)
             let mix = try render(input, rate: rate, blocks: unevenBlocks)
             let voice = try render(input, rate: rate, click: false, blocks: [128])
             let burst = try XCTUnwrap(releases(mix, voice: voice, rate: rate).first)
             let release = burst.map { Double(mix[$0] - voice[$0]) }
+            // RMS slope relative to RMS level measures brightness independently of
+            // loudness. A volume swell alone would leave this ratio unchanged.
+            func noiseProfile(_ samples: ArraySlice<Double>) -> (level: Double, brightness: Double) {
+                let energy = samples.reduce(0.0) { $0 + $1 * $1 }
+                let slopeEnergy = zip(samples.dropFirst(), samples).reduce(0.0) {
+                    let delta = $1.0 - $1.1
+                    return $0 + delta * delta
+                }
+                return (sqrt(energy / Double(samples.count)), sqrt(slopeEnergy / energy))
+            }
+            let opening = noiseProfile(release[(release.count / 12)..<(release.count / 4)])
+            let body = noiseProfile(release[(release.count * 5 / 12)..<(release.count * 2 / 3)])
+            XCTAssertGreaterThan(body.level, 1.4 * opening.level)
+            XCTAssertGreaterThan(body.brightness, 1.2 * opening.brightness)
             let width = rate / 100
             XCTAssertGreaterThanOrEqual(release.count, width)
             guard release.count >= width else { continue }
@@ -120,21 +134,25 @@ final class RadioDSPTests: XCTestCase {
 
     func testRadioColorationAtSoftAndConversationalLevels() throws {
         let rate = 48_000
-        let frequencies = [270.0, 830.0, 1_610.0]
+        let frequencies = [270.0, 830.0, 1_410.0, 2_410.0]
         for peak in [0.05, 0.15] {
-            // Simultaneous tones keep all three bands under the same compressor gain.
+            // Simultaneous tones keep speech bands under the same compressor gain.
             let input = (0..<(rate / 4)).map { index in
                 let time = Double(index) / Double(rate)
-                return Float(peak / 3 * frequencies.reduce(0.0) { $0 + cos(2 * .pi * $1 * time) })
+                return Float(peak / Double(frequencies.count) * frequencies.reduce(0.0) { $0 + cos(2 * .pi * $1 * time) })
             }
             let mix = try render(input, rate: rate, click: false, blocks: unevenBlocks)
             let steady = mix.suffix(rate / 10).map(Double.init)
             let bass = toneAmplitude(steady, rate: rate, frequency: frequencies[0])
             let mids = toneAmplitude(steady, rate: rate, frequency: frequencies[1])
             let presence = toneAmplitude(steady, rate: rate, frequency: frequencies[2])
+            let upperMids = toneAmplitude(steady, rate: rate, frequency: frequencies[3])
             XCTAssertGreaterThan(mids, 0.001)
             XCTAssertLessThan(bass, mids * 0.4)
             XCTAssertGreaterThan(presence, mids * 1.15)
+            // Small-speaker resonance colors the mids while retaining upper speech detail.
+            XCTAssertGreaterThan(presence, upperMids * 3)
+            XCTAssertGreaterThan(upperMids, mids * 0.15)
 
             let note = tone(0.25, rate: rate, frequency: 600, level: peak)
             let driven = try render(note, rate: rate, click: false, blocks: unevenBlocks)
@@ -142,6 +160,18 @@ final class RadioDSPTests: XCTestCase {
             let fundamental = toneAmplitude(tail, rate: rate, frequency: 600)
             let thirdHarmonic = toneAmplitude(tail, rate: rate, frequency: 1_800)
             XCTAssertGreaterThan(thirdHarmonic, fundamental * 0.02)
+
+            // Six 600 Hz periods cancel the voice and all of its harmonics.
+            // The residual should contain quiet carrier texture under the note.
+            let delay = rate / 100
+            let differenceEnergy = zip(tail.dropFirst(delay), tail).reduce(0.0) {
+                let difference = $1.0 - $1.1
+                return $0 + difference * difference
+            }
+            let energy = tail.dropFirst(delay).reduce(0.0) { $0 + $1 * $1 }
+            let residual = sqrt(differenceEnergy / (2 * energy))
+            XCTAssertGreaterThan(residual, 0.02)
+            XCTAssertLessThan(residual, 0.15)
         }
     }
 
@@ -197,15 +227,17 @@ final class RadioDSPTests: XCTestCase {
     }
 
     func testResetDiscardsPendingAndPlayingClick() throws {
-        let rate = 48_000
-        let dsp = try XCTUnwrap(RadioDSPCreate(Double(rate)))
-        defer { RadioDSPDestroy(dsp) }
-        for pause in [0.1, 0.48] {
-            let beforeReset = tone(0.12, rate: rate) + quiet(pause, rate: rate)
-            for input in beforeReset { _ = RadioDSPProcessSample(dsp, input) }
-            RadioDSPReset(dsp)
-            let afterReset = quiet(0.7, rate: rate).map { RadioDSPProcessSample(dsp, $0) }
-            XCTAssertTrue(afterReset.allSatisfy { $0 == 0 })
+        for rate in [8_000, 48_000, 768_000] {
+            let dsp = try XCTUnwrap(RadioDSPCreate(Double(rate)))
+            defer { RadioDSPDestroy(dsp) }
+            for pause in [0.1, 0.48] {
+                let beforeReset = tone(0.12, rate: rate, level: 1) + quiet(pause, rate: rate)
+                let output = beforeReset.map { RadioDSPProcessSample(dsp, $0) }
+                XCTAssertTrue(output.allSatisfy { $0.isFinite && abs($0) < 0.9 })
+                RadioDSPReset(dsp)
+                let afterReset = quiet(0.7, rate: rate).map { RadioDSPProcessSample(dsp, $0) }
+                XCTAssertTrue(afterReset.allSatisfy { $0 == 0 })
+            }
         }
     }
 }

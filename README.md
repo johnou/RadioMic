@@ -22,13 +22,13 @@ RadioMic starts stopped. Launch the bundle at the same location each time. Local
 
 ## Adjust the sound
 
-- **End-of-talk click** adds a 60 ms switch click, burst of radio static, and closing clack. Turning it off preserves the radio voice.
+- **End-of-talk click** adds a 60 ms squelch. A low thump builds into a burst of static, then cuts off with a speaker tick. Turning it off preserves the radio voice.
 - **Detection sensitivity** sets the speech threshold. Move right for a quieter voice. Move left if background noise keeps triggering clicks. The initial threshold is −42 dBFS RMS.
 - **Silence interval** sets the pause that ends a phrase. The default is 450 ms. Increase it if you hear clicks between words.
 
-The voice effect cuts bass, emphasizes consonants around 1.6 kHz, and rolls off treble through a 2.45 kHz speaker filter. Compression and saturation give quiet speech the same rough edge as louder speech.
+The voice effect cuts bass and emphasizes consonants. Two short reflections model the hollow sound of a handheld speaker. A little static follows the voice level and falls silent between syllables. Louder peaks soften as the modeled speaker cone reaches its limit.
 
-The voice stays live between phrases. The detector measures the physical mic before processing. Speech must cross the start threshold for 35 ms to arm a click. A lower release threshold keeps soft syllables in the same phrase. RadioMic synthesizes the release before streaming. To change its timbre, edit `renderClick` in [RadioDSP.c](Sources/RadioDSP/RadioDSP.c).
+The voice stays live between phrases. The detector measures the physical mic before processing. Speech must cross the start threshold for 35 ms to arm a click. A lower release threshold keeps soft syllables in the same phrase. RadioMic synthesizes the release before streaming. Its rise and cutoff follow measurements from LukaCafuka’s recording of an ELBEX GT 410 handheld. [Reference recording](https://freesound.org/people/LukaCafuka/sounds/760245/) · [Release synthesizer](Sources/RadioDSP/RadioDSP.c)
 
 ## Recover the route
 
