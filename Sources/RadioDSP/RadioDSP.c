@@ -284,3 +284,9 @@ float RadioDSPProcessSample(RadioDSP *dsp, float monoInput) {
     if (dsp->clickIndex < dsp->clickFrames) output += dsp->click[dsp->clickIndex++];
     return output;
 }
+
+void RadioDSPProcessBlock(RadioDSP *dsp, const float *input, float *output, size_t frames) {
+    for (size_t i = 0; i < frames; ++i) {
+        output[i] = RadioDSPProcessSample(dsp, input[i]);
+    }
+}
