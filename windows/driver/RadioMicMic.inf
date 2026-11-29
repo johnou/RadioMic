@@ -1,0 +1,107 @@
+[Version]
+Signature = "$Windows NT$"
+Class = MEDIA
+ClassGuid = {4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider = %Provider%
+DriverVer = 01/01/2025,1.0.0.0
+CatalogFile = RadioMicMic.cat
+PnpLockDown = 1
+
+[Manufacturer]
+%Provider% = RadioMic,NTamd64.10.0...22000
+
+[RadioMic.NTamd64.10.0...22000]
+%DeviceName% = RadioMicInstall,ROOT\RADIOMICMIC
+
+[SourceDisksNames]
+1 = %DiskName%,,,
+
+[SourceDisksFiles]
+RadioMicMic.sys = 1
+
+[DestinationDirs]
+RadioMicCopy = 13
+
+[RadioMicInstall.NT]
+Include = ks.inf,wdmaudio.inf
+Needs = KS.Registration,WDMAUDIO.Registration
+CopyFiles = RadioMicCopy
+AddReg = RadioMicDeviceSettings
+
+[RadioMicCopy]
+RadioMicMic.sys
+
+[RadioMicDeviceSettings]
+HKR,,AssociatedFilters,,"wdmaud"
+HKR,,Driver,,RadioMicMic.sys
+HKR,Drivers,SubClasses,,"wave,mixer"
+HKR,Drivers\wave\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\wave\wdmaud.drv,Description,,%DeviceName%
+HKR,Drivers\mixer\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\mixer\wdmaud.drv,Description,,%DeviceName%
+HKR,MediaCategories\%PinNameGuid%,Name,,%EndpointName%
+
+[RadioMicInstall.NT.HW]
+AddReg = RadioMicHardwareSettings
+
+[RadioMicHardwareSettings]
+HKR,,DeviceType,0x10001,0x0000001D
+; PortCls mediates ordinary audio access. The producer has its own device ACL.
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GRGWGX;;;BA)(A;;GRGWGX;;;WD)(A;;GRGWGX;;;RC)"
+
+[RadioMicInstall.NT.Services]
+AddService = RadioMicMic,0x00000002,RadioMicService
+
+[RadioMicService]
+DisplayName = %DeviceName%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %13%\RadioMicMic.sys
+
+[RadioMicInstall.NT.Wdf]
+KmdfService = RadioMicMic,RadioMicWdf
+
+[RadioMicWdf]
+KmdfLibraryVersion = 1.33
+
+[RadioMicInstall.NT.Interfaces]
+AddInterface = %KSCATEGORY_AUDIO%,RadioMicWave,RadioMicWaveInterface
+AddInterface = %KSCATEGORY_REALTIME%,RadioMicWave,RadioMicWaveInterface
+AddInterface = %KSCATEGORY_CAPTURE%,RadioMicWave,RadioMicWaveInterface
+AddInterface = %KSCATEGORY_AUDIO%,RadioMicTopo,RadioMicTopoInterface
+AddInterface = %KSCATEGORY_TOPOLOGY%,RadioMicTopo,RadioMicTopoInterface
+
+[RadioMicWaveInterface]
+AddReg = RadioMicWaveInterfaceSettings
+
+[RadioMicWaveInterfaceSettings]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%AdapterName%
+
+[RadioMicTopoInterface]
+AddReg = RadioMicTopoInterfaceSettings
+
+[RadioMicTopoInterfaceSettings]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%AdapterName%
+HKR,EP\0,%EndpointAssociation%,,%AnyPin%
+HKR,EP\0,%EndpointEventDriven%,0x00010001,1
+HKR,EP\0,%RadioMicEndpoint%,0x00010001,1
+
+[Strings]
+Provider = "RadioMic"
+DeviceName = "RadioMic Microphone"
+DiskName = "RadioMic microphone driver package"
+EndpointName = "RadioMic Microphone"
+AdapterName = "RadioMic"
+PinNameGuid = "{C87854E6-F32B-4BE9-9CF9-8BC15FC03CED}"
+ProxyClsid = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
+KSCATEGORY_AUDIO = "{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_CAPTURE = "{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_REALTIME = "{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
+KSCATEGORY_TOPOLOGY = "{DDA54A40-1E4C-11D1-A050-405705C10000}"
+AnyPin = "{00000000-0000-0000-0000-000000000000}"
+EndpointAssociation = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2"
+EndpointEventDriven = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},7"
+RadioMicEndpoint = "{A77B7102-6F95-4B0C-8988-9B65C7B70CD8},2"
