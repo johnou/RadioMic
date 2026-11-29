@@ -47,22 +47,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir dist/parity -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build driver and test installer
+      - name: Build driver
+        timeout-minutes: 15
+        shell: pwsh
+        run: .\windows\driver\Build-Driver.ps1
+      - name: Create and trust test certificate
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          .\windows\driver\Build-Driver.ps1
           $driver = (Resolve-Path windows/driver/dist).Path
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=RadioMic CI Test" -CertStoreLocation Cert:\CurrentUser\My
           Export-Certificate -Cert $cert -FilePath "$driver\RadioMic-CI-Test.cer" | Out-Null
-          Import-Certificate -FilePath "$driver\RadioMic-CI-Test.cer" -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
-          Import-Certificate -FilePath "$driver\RadioMic-CI-Test.cer" -CertStoreLocation Cert:\CurrentUser\TrustedPublisher | Out-Null
-          signtool sign /fd SHA256 /sha1 $cert.Thumbprint "$driver\RadioMicMic.sys"
+          certutil -user -f -addstore Root "$driver\RadioMic-CI-Test.cer"
+          if ($LASTEXITCODE -ne 0) { throw 'Root certificate import failed' }
+          certutil -user -f -addstore TrustedPublisher "$driver\RadioMic-CI-Test.cer"
+          if ($LASTEXITCODE -ne 0) { throw 'Publisher certificate import failed' }
+          "RADIOMIC_TEST_CERT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Sign driver and build installer
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $driver = (Resolve-Path windows/driver/dist).Path
+          signtool sign /fd SHA256 /sha1 $env:RADIOMIC_TEST_CERT "$driver\RadioMicMic.sys"
           if ($LASTEXITCODE -ne 0) { throw 'Driver signing failed' }
           $inf2cat = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.26100.0\x86\Inf2Cat.exe"
           & $inf2cat "/driver:$driver" /os:10_CO_X64,10_NI_X64,10_GE_X64 /uselocaltime
           if ($LASTEXITCODE -ne 0) { throw 'Catalog generation failed' }
-          signtool sign /fd SHA256 /sha1 $cert.Thumbprint "$driver\RadioMicMic.cat"
+          signtool sign /fd SHA256 /sha1 $env:RADIOMIC_TEST_CERT "$driver\RadioMicMic.cat"
           if ($LASTEXITCODE -ne 0) { throw 'Catalog signing failed' }
           .\windows\package\build.ps1 -TestPackage -DriverDir $driver
       - uses: actions/upload-artifact@v4
