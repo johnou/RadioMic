@@ -1,6 +1,14 @@
 #pragma once
 
+#ifdef RADIOMIC_KERNEL
+// Use MSVC fixed-width types without loading the user-mode CRT in a WDK driver.
+typedef signed __int16 int16_t;
+typedef signed __int32 int32_t;
+typedef unsigned __int32 uint32_t;
+typedef unsigned __int64 uint64_t;
+#else
 #include <stdint.h>
+#endif
 
 #define RADIOMIC_PRODUCER_PATH L"\\\\.\\RadioMicProducer"
 #define RADIOMIC_SAMPLE_RATE 48000u
