@@ -1,0 +1,145 @@
+import RadioDSP
+import XCTest
+
+final class RadioDSPTests: XCTestCase {
+    private let unevenBlocks = [1, 257, 31, 1024, 7, 89]
+
+    private func tone(_ seconds: Double, rate: Int, frequency: Double = 800, level: Double = 0.2) -> [Float] {
+        (0..<Int((seconds * Double(rate)).rounded())).map {
+            Float(level * cos(2 * .pi * frequency * Double($0) / Double(rate)))
+        }
+    }
+
+    private func quiet(_ seconds: Double, rate: Int) -> [Float] {
+        Array(repeating: 0, count: Int((seconds * Double(rate)).rounded()))
+    }
+
+    private func render(_ input: [Float], rate: Int, click: Bool = true,
+                        threshold: Float = -42, silence: Double = 0.45, blocks: [Int]) throws -> [Float] {
+        let dsp = try XCTUnwrap(RadioDSPCreate(Double(rate)))
+        defer { RadioDSPDestroy(dsp) }
+        if !click || threshold != -42 || silence != 0.45 {
+            RadioDSPConfigure(dsp, click, threshold, silence)
+        }
+        var result = [Float](repeating: 0, count: input.count)
+        var begin = 0
+        var block = 0
+        while begin < input.count {
+            let end = min(input.count, begin + blocks[block % blocks.count])
+            for i in begin..<end { result[i] = RadioDSPProcessSample(dsp, input[i]) }
+            begin = end
+            block += 1
+        }
+        return result
+    }
+
+    // Subtract identical filtered voice to locate emitted sound without depending on detector internals.
+    private func releases(_ mix: [Float], voice: [Float], rate: Int) -> [ClosedRange<Int>] {
+        var bursts: [ClosedRange<Int>] = []
+        for i in mix.indices where abs(mix[i] - voice[i]) > 1e-7 {
+            if let last = bursts.last, i - last.upperBound < rate / 200 {
+                bursts[bursts.count - 1] = last.lowerBound...i
+            } else {
+                bursts.append(i...i)
+            }
+        }
+        return bursts
+    }
+
+    func testShortPauseBelongsToOnePhraseAndReleaseTimingTracksSampleRate() throws {
+        for rate in [44_100, 48_000, 96_000] {
+            let phrase = tone(0.13, rate: rate) + quiet(0.2, rate: rate) + tone(0.17, rate: rate)
+            let input = phrase + quiet(1.05, rate: rate)
+            let mix = try render(input, rate: rate, blocks: unevenBlocks)
+            XCTAssertEqual(mix, try render(input, rate: rate, blocks: [512]))
+            let voice = try render(input, rate: rate, click: false, blocks: [97])
+            let bursts = releases(mix, voice: voice, rate: rate)
+            XCTAssertEqual(bursts.count, 1)
+            let burst = try XCTUnwrap(bursts.first)
+            let delay = Double(burst.lowerBound - phrase.count) / Double(rate)
+            XCTAssertGreaterThanOrEqual(delay, 0.45)
+            XCTAssertLessThan(delay, 0.456) // 5 ms rolling RMS window.
+            XCTAssertEqual(Double(burst.count) / Double(rate), 0.060, accuracy: 0.001)
+            XCTAssertLessThan(try XCTUnwrap(mix[burst].map(abs).max()), 0.08)
+        }
+    }
+
+    func testTwoPhrasesYieldTwoCompleteClicksAndNeitherClickRearmsDetector() throws {
+        let rate = 48_000
+        let phrase = tone(0.20, rate: rate)
+        let gap = quiet(0.72, rate: rate)
+        let input = phrase + gap + phrase + quiet(2.1, rate: rate)
+        let mix = try render(input, rate: rate, threshold: -60, blocks: unevenBlocks)
+        let voice = try render(input, rate: rate, click: false, blocks: [1_000])
+        let bursts = releases(mix, voice: voice, rate: rate)
+        XCTAssertEqual(bursts.count, 2)
+        for (burst, end) in zip(bursts, [phrase.count, phrase.count * 2 + gap.count]) {
+            XCTAssertEqual(Double(burst.lowerBound - end) / Double(rate), 0.455, accuracy: 0.006)
+            XCTAssertEqual(Double(burst.count) / Double(rate), 0.060, accuracy: 0.001)
+        }
+    }
+
+    func testStartupSilenceAndShortImpulseNeverArmClick() throws {
+        let rate = 44_100
+        let idle = quiet(2.0, rate: rate)
+        XCTAssertEqual(try render(idle, rate: rate, blocks: unevenBlocks), idle)
+        let input = [Float(0.9)] + idle
+        XCTAssertEqual(try render(input, rate: rate, blocks: [128]),
+                       try render(input, rate: rate, click: false, blocks: unevenBlocks))
+    }
+
+    func testDisabledClickPreservesImmediateFilteredVoiceAndHeadroom() throws {
+        let rate = 48_000
+        let speech = tone(0.2, rate: rate, level: 0.8)
+        let input = speech + quiet(1.1, rate: rate)
+        let mix = try render(input, rate: rate, blocks: [63])
+        let voice = try render(input, rate: rate, click: false, blocks: unevenBlocks)
+        XCTAssertEqual(mix.prefix(speech.count), voice.prefix(speech.count))
+        XCTAssertGreaterThan(abs(voice[0]), 0.001)
+        XCTAssertNotEqual(voice[0], speech[0])
+        XCTAssertLessThan(try XCTUnwrap(voice.map(abs).max()), 0.81)
+        XCTAssertTrue(voice.suffix(rate / 2).allSatisfy { $0 == 0 })
+        func bandRMS(_ hz: Double) throws -> Double {
+            let audio = try render(tone(0.1, rate: rate, frequency: hz), rate: rate, click: false, blocks: [256])
+            let tail = audio.suffix(rate / 20)
+            return sqrt(tail.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(tail.count))
+        }
+        let mid = try bandRMS(800)
+        XCTAssertLessThan(try bandRMS(80), mid * 0.1)
+        XCTAssertLessThan(try bandRMS(8_000), mid * 0.2)
+    }
+
+    func testSensitivityHysteresisAndAdjustedSilence() throws {
+        let rate = 48_000
+        // -45.5 dBFS RMS, between -42 dBFS start and -48 dBFS release.
+        let soft = tone(0.5, rate: rate, level: 0.0075)
+        let silence = quiet(0.8, rate: rate)
+        let onlySoft = soft + silence
+        let voice = try render(onlySoft, rate: rate, click: false, blocks: [511])
+        XCTAssertEqual(try render(onlySoft, rate: rate, blocks: unevenBlocks), voice)
+        let sensitive = try render(onlySoft, rate: rate, threshold: -50, blocks: unevenBlocks)
+        XCTAssertEqual(releases(sensitive, voice: voice, rate: rate).count, 1)
+
+        let phrase = tone(0.1, rate: rate) + soft
+        let input = phrase + silence
+        let mix = try render(input, rate: rate, silence: 0.12, blocks: unevenBlocks)
+        let reference = try render(input, rate: rate, click: false, blocks: [512])
+        let bursts = releases(mix, voice: reference, rate: rate)
+        XCTAssertEqual(bursts.count, 1)
+        let first = try XCTUnwrap(bursts.first)
+        XCTAssertEqual(Double(first.lowerBound - phrase.count) / Double(rate), 0.1225, accuracy: 0.003)
+    }
+
+    func testResetDiscardsPendingAndPlayingClick() throws {
+        let rate = 48_000
+        let dsp = try XCTUnwrap(RadioDSPCreate(Double(rate)))
+        defer { RadioDSPDestroy(dsp) }
+        for pause in [0.1, 0.48] {
+            let beforeReset = tone(0.12, rate: rate) + quiet(pause, rate: rate)
+            for input in beforeReset { _ = RadioDSPProcessSample(dsp, input) }
+            RadioDSPReset(dsp)
+            let afterReset = quiet(0.7, rate: rate).map { RadioDSPProcessSample(dsp, $0) }
+            XCTAssertTrue(afterReset.allSatisfy { $0 == 0 })
+        }
+    }
+}
