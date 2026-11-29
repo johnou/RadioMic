@@ -11,6 +11,7 @@ ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 CloseApplications=yes
 RestartApplications=no
+SetupMutex=Global\RadioMic.Setup
 OutputDir={#Output}
 OutputBaseFilename={#PackageName}
 Compression=lzma2
@@ -21,42 +22,105 @@ SignedUninstaller=yes
 #endif
 
 [Files]
+Source: "{#Stage}\device.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\RadioMicMic.inf"; Flags: dontcopy
 Source: "{#Stage}\RadioMicMic.sys"; Flags: dontcopy
 Source: "{#Stage}\RadioMicMic.cat"; Flags: dontcopy
 Source: "{#Stage}\LICENSE.MS-PL"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\radiomic.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Stage}\device.exe"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: InstallDevice
 
 [Icons]
 Name: "{commonprograms}\RadioMic"; Filename: "{app}\radiomic.exe"
 
 [Run]
-Filename: "{app}\radiomic.exe"; Description: "Open RadioMic"; Flags: postinstall nowait skipifsilent runasoriginaluser
+Filename: "{app}\radiomic.exe"; Description: "Open RadioMic"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: CanOpenRadioMic
 
 [Code]
+const
+  DeviceRestartRequired = 3010;
+  DeviceRetryAfterRestart = 3017;
+
 var
+  PrepareStarted: Boolean;
+  DriverPrepared: Boolean;
+  SetupInstalled: Boolean;
+  DriverCommitted: Boolean;
   RestartForDevice: Boolean;
 
-procedure RunDevice(Args: String);
+function RunDevice(Directory, Args: String): Integer;
 var
   Status: Integer;
 begin
-  if not Exec(ExpandConstant('{app}\device.exe'), Args, ExpandConstant('{app}'), SW_HIDE,
+  if not Exec(Directory + '\device.exe', Args, Directory, SW_HIDE,
               ewWaitUntilTerminated, Status) then
     RaiseException('Could not run RadioMic device setup. ' + SysErrorMessage(Status));
-  if Status = 3010 then
-    RestartForDevice := True
-  else if Status <> 0 then
-    RaiseException(Format('RadioMic device setup failed (0x%x). See Windows\INF\setupapi.dev.log.', [Status]));
+  Log(Format('RadioMic device setup "%s" returned 0x%x.', [Args, Status]));
+  Result := Status;
 end;
 
-procedure InstallDevice;
+function DeviceError(Status: Integer): String;
 begin
-  ExtractTemporaryFile('RadioMicMic.inf');
-  ExtractTemporaryFile('RadioMicMic.sys');
-  ExtractTemporaryFile('RadioMicMic.cat');
-  RunDevice('install "' + ExpandConstant('{tmp}\RadioMicMic.inf') + '"');
+  Result := Format('RadioMic device setup failed (0x%x). See Windows\INF\setupapi.dev.log.', [Status]);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Status: Integer;
+begin
+  Result := '';
+  if DriverPrepared then
+    Exit;
+
+  try
+    ExtractTemporaryFile('device.exe');
+    ExtractTemporaryFile('RadioMicMic.inf');
+    ExtractTemporaryFile('RadioMicMic.sys');
+    ExtractTemporaryFile('RadioMicMic.cat');
+    PrepareStarted := True;
+    Status := RunDevice(ExpandConstant('{tmp}'), 'prepare "' + ExpandConstant('{tmp}\RadioMicMic.inf') + '"');
+    if (Status = 0) or (Status = DeviceRestartRequired) then begin
+      DriverPrepared := True;
+      RestartForDevice := Status = DeviceRestartRequired;
+    end else if Status = DeviceRetryAfterRestart then begin
+      PrepareStarted := False;
+      NeedsRestart := True;
+      Result := 'Restart Windows, then run RadioMic Setup again.';
+    end else
+      Result := DeviceError(Status);
+  except
+    Result := GetExceptionMessage;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Status: Integer;
+begin
+  if CurStep = ssPostInstall then begin
+    SetupInstalled := True;
+    Status := RunDevice(ExpandConstant('{tmp}'), 'commit');
+    if Status <> 0 then
+      RaiseException(DeviceError(Status));
+    DriverCommitted := True;
+  end;
+end;
+
+procedure DeinitializeSetup;
+var
+  Status: Integer;
+begin
+  if PrepareStarted and not SetupInstalled then begin
+    Status := RunDevice(ExpandConstant('{tmp}'), 'rollback');
+    if Status = DeviceRetryAfterRestart then
+      SuppressibleMsgBox('Restart Windows, then run RadioMic Setup again.', mbInformation, MB_OK, IDOK)
+    else if Status <> 0 then
+      RaiseException(DeviceError(Status));
+  end;
+end;
+
+function CanOpenRadioMic: Boolean;
+begin
+  Result := DriverCommitted and not RestartForDevice;
 end;
 
 function NeedRestart: Boolean;
@@ -65,9 +129,20 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Status: Integer;
 begin
-  if CurUninstallStep = usUninstall then
-    RunDevice('remove');
+  if CurUninstallStep = usUninstall then begin
+    if CheckForMutexes('Global\RadioMic.Setup') then
+      RaiseException('Close RadioMic Setup, then run uninstall again.');
+    CreateMutex('Global\RadioMic.Setup');
+    Status := RunDevice(ExpandConstant('{app}'), 'remove');
+    RestartForDevice := Status = DeviceRestartRequired;
+    if Status = DeviceRetryAfterRestart then
+      RaiseException('Restart Windows, then run RadioMic uninstall again.');
+    if (Status <> 0) and not RestartForDevice then
+      RaiseException(DeviceError(Status));
+  end;
 end;
 
 function UninstallNeedRestart: Boolean;

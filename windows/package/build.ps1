@@ -21,10 +21,14 @@ $stage = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) (
 try {
     foreach ($ext in 'cat', 'sys', 'inf') { Copy-Item "$DriverDir\RadioMicMic.$ext" $stage }
     Copy-Item "$PSScriptRoot\..\driver\LICENSE.MS-PL" $stage
-    if (!$TestPackage) {
-        foreach ($ext in 'sys', 'inf') {
-            Invoke-Checked signtool @('verify', '/kp', '/c', "$stage\RadioMicMic.cat", "$stage\RadioMicMic.$ext")
-        }
+    $policy = if ($TestPackage) { '/pa' } else { '/kp' }
+    if ($TestPackage) {
+        # Use an already test-signed driver and catalog. Trust the test certificate
+        # on both the build and test systems before verifying or installing.
+        Invoke-Checked signtool @('verify', '/pa', "$stage\RadioMicMic.sys")
+    }
+    foreach ($ext in 'sys', 'inf') {
+        Invoke-Checked signtool @('verify', $policy, '/c', "$stage\RadioMicMic.cat", "$stage\RadioMicMic.$ext")
     }
     $cargoOut = "$app\target"
     Invoke-Checked cargo @('build', '--release', '--locked', '--target', 'x86_64-pc-windows-msvc',
@@ -33,7 +37,7 @@ try {
     Push-Location $stage
     try {
         Invoke-Checked cl @('/nologo', '/EHsc', '/std:c++17', '/O2', '/MT', '/D_WIN32_WINNT=0x0A00',
-                            "$PSScriptRoot\device.cpp", '/Fedevice.exe', '/link', '/MACHINE:X64', 'setupapi.lib', 'newdev.lib')
+                            "$PSScriptRoot\device.cpp", '/Fedevice.exe', '/link', '/MACHINE:X64', 'setupapi.lib', 'newdev.lib', 'advapi32.lib')
     } finally { Pop-Location }
     $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
     $compiler = if ($iscc) { $iscc.Source } else { Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
