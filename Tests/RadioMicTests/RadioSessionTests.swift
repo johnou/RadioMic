@@ -7,12 +7,12 @@ private final class FakeEngine: AudioRouting {
     var updates: [RadioSettings] = []
     var stops = 0
     var valid = true
-    var blackHolePresent = true
+    var driverPresent = true
 
     func start(sensitivityDB: Float, silenceMS: Int, clickEnabled: Bool) throws -> String {
         starts.append(RadioSettings(sensitivityDB: sensitivityDB, silenceMS: silenceMS, clickEnabled: clickEnabled))
-        guard blackHolePresent else { throw RouteError("BlackHole 2ch missing. Install BlackHole 2ch.") }
-        return "Built-in microphone → BlackHole 2ch"
+        guard driverPresent else { throw RouteError("RadioMic Microphone missing. Install RadioMic Microphone.") }
+        return "Built-in microphone → RadioMic Microphone"
     }
     func update(sensitivityDB: Float, silenceMS: Int, clickEnabled: Bool) {
         updates.append(RadioSettings(sensitivityDB: sensitivityDB, silenceMS: silenceMS, clickEnabled: clickEnabled))
@@ -94,7 +94,7 @@ final class RadioSessionTests: XCTestCase {
         let session = RadioSession(queue: queue, makeEngine: { notify = $0; return engine }, permission: { .authorized }) {
             switch $0 {
             case let .waiting(reason):
-                XCTAssertTrue(reason.contains("BlackHole 2ch"))
+                XCTAssertTrue(reason.contains("RadioMic Microphone"))
                 missing.fulfill()
             case .running where engine.starts.count == 3:
                 recovered.fulfill()
@@ -106,12 +106,12 @@ final class RadioSessionTests: XCTestCase {
             session.checkRoute()
             XCTAssertEqual(engine.starts.count, 1)
             engine.valid = false
-            engine.blackHolePresent = false
+            engine.driverPresent = false
         }
         notify?()
         wait(for: [missing], timeout: 3)
         queue.sync {
-            engine.blackHolePresent = true
+            engine.driverPresent = true
             engine.valid = true
         }
         notify?()

@@ -72,7 +72,7 @@ final class RouteNotifications {
                 let listener = try PropertyListener(object, HAL.address(selector, scope), queue: queue, receive: receive)
                 routeListeners.append(listener)
             }
-            for device in [route.deviceID, route.microphoneID, route.blackHoleID] {
+            for device in [route.deviceID, route.microphoneID, route.feederID, route.publicMicID] {
                 try listen(device, kAudioDevicePropertyDeviceIsAlive)
                 try listen(device, kAudioDevicePropertyNominalSampleRate)
             }

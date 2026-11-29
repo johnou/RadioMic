@@ -8,13 +8,15 @@ struct HALChannel: Equatable {
 }
 
 final class HALRoute {
-    static let blackHoleUID = "BlackHole2ch_UID"
+    static let feederUID = "local.radiomic.feeder"
+    static let publicUID = "local.radiomic.microphone"
     private static let unknown = AudioDeviceID(kAudioObjectUnknown)
 
     let deviceID: AudioDeviceID
     private let aggregateUID: String
     let microphoneID: AudioDeviceID
-    let blackHoleID: AudioDeviceID
+    let publicMicID: AudioDeviceID
+    let feederID: AudioDeviceID
     let microphoneUID: String
     let microphoneName: String
     let sampleRate: Double
@@ -25,13 +27,14 @@ final class HALRoute {
     private var closed = false
 
     private init(aggregate: AudioDeviceID, aggregateUID: String, mic: AudioDeviceID, uid: String, name: String,
-                 blackHole: AudioDeviceID, format: Format) {
+                 feeder: AudioDeviceID, publicMic: AudioDeviceID, format: Format) {
         deviceID = aggregate
         self.aggregateUID = aggregateUID
         microphoneID = mic
         microphoneUID = uid
         microphoneName = name
-        blackHoleID = blackHole
+        publicMicID = publicMic
+        feederID = feeder
         sampleRate = format.rate
         streamIDs = format.streamIDs
         micChannels = format.inputs
@@ -61,22 +64,25 @@ final class HALRoute {
 
     static func endpointIDs() -> [AudioDeviceID] {
         let microphone = try? HAL.device(for: builtInMicUID())
-        let blackHole = try? HAL.device(for: blackHoleUID)
-        return [microphone, blackHole].compactMap { $0 }.filter { $0 != unknown }
+        let feeder = try? HAL.device(for: feederUID)
+        let publicMic = try? HAL.device(for: publicUID)
+        return [microphone, feeder, publicMic].compactMap { $0 }.filter { $0 != unknown }
     }
 
     static func open() throws -> HALRoute {
         let uid = try builtInMicUID()
         let mic = try HAL.device(for: uid)
         guard mic != unknown else { throw RouteError("Built-in microphone disconnected. Check Sound → Input and press Retry.") }
-        let blackHole = try HAL.device(for: blackHoleUID)
-        guard blackHole != unknown else {
-            throw RouteError("BlackHole 2ch missing. Install BlackHole 2ch, check Audio MIDI Setup, then press Retry.")
+        let feeder = try HAL.device(for: feederUID)
+        let publicMic = try HAL.device(for: publicUID)
+        guard feeder != unknown, publicMic != unknown,
+              try HAL.bufferWidths(publicMic, HAL.input).reduce(0, +) == 1 else {
+            throw RouteError("RadioMic Microphone unavailable. Install the RadioMic package, restart your Mac, then press Retry.")
         }
         let micName = try HAL.object(mic, kAudioObjectPropertyName, as: String.self)
         let members: [[String: Any]] = [
             [kAudioSubDeviceUIDKey: uid],
-            [kAudioSubDeviceUIDKey: blackHoleUID, kAudioSubDeviceDriftCompensationKey: 1]
+            [kAudioSubDeviceUIDKey: feederUID, kAudioSubDeviceDriftCompensationKey: 1]
         ]
         let aggregateUID = "RadioMic.private.\(UUID().uuidString)"
         let composition: [String: Any] = [
@@ -95,14 +101,14 @@ final class HALRoute {
             _ = try waitUntilReady {
                 try checkMembership(aggregate, micUID: uid)
             }
-            if HAL.supports48kHz(mic), HAL.supports48kHz(blackHole) {
+            if HAL.supports48kHz(mic), HAL.supports48kHz(feeder) {
                 prefer48kHz(aggregate)
             }
             let format = try waitUntilReady {
-                try Format(aggregate: aggregate, mic: mic, micUID: uid, blackHole: blackHole)
+                try Format(aggregate: aggregate, mic: mic, micUID: uid, feeder: feeder)
             }
             return HALRoute(aggregate: aggregate, aggregateUID: aggregateUID, mic: mic, uid: uid,
-                            name: micName, blackHole: blackHole, format: format)
+                            name: micName, feeder: feeder, publicMic: publicMic, format: format)
         } catch {
             _ = destroy(aggregate, uid: aggregateUID)
             throw error
@@ -113,15 +119,16 @@ final class HALRoute {
         guard !closed,
               try HAL.device(for: aggregateUID) == deviceID,
               try HAL.device(for: microphoneUID) == microphoneID,
-              try HAL.device(for: Self.blackHoleUID) == blackHoleID else {
+              try HAL.device(for: Self.feederUID) == feederID,
+              try HAL.device(for: Self.publicUID) == publicMicID else {
             throw RouteError("Audio device replaced or removed. Reconnect the device and restart processing.")
         }
-        for device in [deviceID, microphoneID, blackHoleID] {
+        for device in [deviceID, microphoneID, feederID, publicMicID] {
             guard try HAL.value(device, kAudioDevicePropertyDeviceIsAlive, initial: UInt32(0)) != 0 else {
                 throw RouteError("Audio device offline. Check Audio MIDI Setup and restart processing.")
             }
         }
-        let format = try Format(aggregate: deviceID, mic: microphoneID, micUID: microphoneUID, blackHole: blackHoleID)
+        let format = try Format(aggregate: deviceID, mic: microphoneID, micUID: microphoneUID, feeder: feederID)
         guard format.rate == sampleRate, format.streamIDs == streamIDs,
               format.inputs == micChannels, format.outputs == [leftOutput, rightOutput] else {
             throw RouteError("Sample rate or channel layout changed. Restart processing to use the new format.")
@@ -177,8 +184,8 @@ final class HALRoute {
         let order = try HAL.object(aggregate, kAudioAggregateDevicePropertyFullSubDeviceList, as: [String].self)
         let active = try HAL.array(aggregate, kAudioAggregateDevicePropertyActiveSubDeviceList, initial: AudioObjectID(0))
         let activeUIDs = try active.map { try HAL.object($0, kAudioDevicePropertyDeviceUID, as: String.self) }
-        guard order.count == 2, Set(order) == Set([micUID, blackHoleUID]), Set(activeUIDs) == Set(order) else {
-            throw RouteError("Private route is missing a device. Check the built-in microphone and BlackHole 2ch in Audio MIDI Setup.")
+        guard order.count == 2, Set(order) == Set([micUID, feederUID]), Set(activeUIDs) == Set(order) else {
+            throw RouteError("Private route is missing a device. Check the built-in microphone and RadioMic Microphone in Audio MIDI Setup.")
         }
         let clock = try HAL.object(aggregate, kAudioAggregateDevicePropertyMainSubDevice, as: String.self)
         guard clock == micUID else { throw RouteError("Built-in microphone clock unavailable. Press Retry to rebuild the route.") }
@@ -186,9 +193,9 @@ final class HALRoute {
         // The aggregate's live composition reports each member's synchronization settings.
         let composition = try HAL.object(aggregate, kAudioAggregateDevicePropertyComposition, as: [String: Any].self)
         let members = composition[kAudioAggregateDeviceSubDeviceListKey] as? [[String: Any]]
-        let sink = members?.first { $0[kAudioSubDeviceUIDKey] as? String == blackHoleUID }
+        let sink = members?.first { $0[kAudioSubDeviceUIDKey] as? String == feederUID }
         guard (sink?[kAudioSubDeviceDriftCompensationKey] as? NSNumber)?.boolValue == true else {
-            throw RouteError("BlackHole clock synchronization unavailable. Press Retry to rebuild the route.")
+            throw RouteError("RadioMic feeder clock synchronization unavailable. Press Retry to rebuild the route.")
         }
         return order
     }
@@ -199,10 +206,10 @@ final class HALRoute {
         let inputs: [HALChannel]
         let outputs: [HALChannel]
 
-        init(aggregate: AudioDeviceID, mic: AudioDeviceID, micUID: String, blackHole: AudioDeviceID) throws {
+        init(aggregate: AudioDeviceID, mic: AudioDeviceID, micUID: String, feeder: AudioDeviceID) throws {
             let order = try HALRoute.checkMembership(aggregate, micUID: micUID)
             rate = try HAL.value(aggregate, kAudioDevicePropertyNominalSampleRate, initial: Double(0))
-            guard rate.isFinite, rate >= 8_000, rate <= 768_000 else {
+            guard rate == 48_000 else {
                 throw RouteError("Unsupported audio rate. Choose 48 kHz in Audio MIDI Setup and press Retry.")
             }
             let inputStreams = try HAL.array(aggregate, kAudioDevicePropertyStreams, HAL.input, initial: AudioStreamID(0))
@@ -213,7 +220,7 @@ final class HALRoute {
                 var start = 0
                 var result: [HALChannel] = []
                 for uid in order {
-                    let device = uid == micUID ? mic : blackHole
+                    let device = uid == micUID ? mic : feeder
                     let count = try HAL.bufferWidths(device, scope).reduce(0, +)
                     guard start + count <= aggregateChannels.count else { throw Self.layoutError }
                     if uid == target { result = Array(aggregateChannels[start..<(start + count)]) }
@@ -223,12 +230,12 @@ final class HALRoute {
                 return result
             }
             inputs = try mappedChannels(micUID, scope: HAL.input, rate: rate, streams: inputStreams)
-            outputs = try mappedChannels(HALRoute.blackHoleUID, scope: HAL.output, rate: rate, streams: outputStreams)
+            outputs = try mappedChannels(HALRoute.feederUID, scope: HAL.output, rate: rate, streams: outputStreams)
             guard !inputs.isEmpty, outputs.count == 2 else { throw Self.layoutError }
         }
 
         private static var layoutError: RouteError {
-            RouteError("Channel layout unavailable. Check that BlackHole 2ch and the built-in microphone are enabled in Audio MIDI Setup, then press Retry.")
+            RouteError("Channel layout unavailable. Check that RadioMic Microphone and the built-in microphone are enabled in Audio MIDI Setup, then press Retry.")
         }
 
         private static func channels(_ device: AudioDeviceID, _ scope: AudioObjectPropertyScope, _ rate: Double,

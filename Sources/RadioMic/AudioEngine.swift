@@ -38,7 +38,7 @@ final class AudioEngine {
             started = true
             try notifications.validateAndResume(route)
             let rate = (route.sampleRate / 1000).formatted(.number.precision(.fractionLength(0...3)))
-            return "\(route.microphoneName) → BlackHole 2ch · \(rate) kHz"
+            return "\(route.microphoneName) → RadioMic Microphone · \(rate) kHz"
         } catch {
             stop()
             throw error

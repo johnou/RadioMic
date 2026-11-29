@@ -7,12 +7,12 @@
     <key>CFBundleExecutable</key><string>RadioMic</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0.2</string>
-    <key>CFBundleVersion</key><string>3</string>
+    <key>CFBundleShortVersionString</key><string>1.1.0</string>
+    <key>CFBundleVersion</key><string>4</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>LSMultipleInstancesProhibited</key><true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>RadioMic uses your MacBook microphone to send your radio voice and end-of-talk click to BlackHole 2ch.</string>
+    <string>RadioMic uses your MacBook microphone to send your radio voice and end-of-talk click to RadioMic Microphone.</string>
 </dict>
 </plist>

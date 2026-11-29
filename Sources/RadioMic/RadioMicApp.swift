@@ -128,6 +128,8 @@ private struct RadioPanel: View {
                 if let text = model.status.detail {
                     Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
+                Text("Choose RadioMic Microphone as your call input.")
+                    .font(.callout).foregroundStyle(.secondary)
                 if case .waiting = model.status {
                     Button("Retry", action: model.retry)
                 }
