@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+[ "$(id -u)" = 0 ] || { echo 'Run with sudo after quitting RadioMic.' >&2; exit 1; }
+app=/Applications/RadioMic.app
+driver=/Library/Audio/Plug-Ins/HAL/RadioMic.driver
+check_id() {
+    [ ! -L "$1" ] || { echo "Unexpected symbolic link at $1" >&2; return 1; }
+    [ ! -e "$1" ] || [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$1/Contents/Info.plist")" = "$2" ] ||
+        { echo "Unexpected bundle at $1" >&2; return 1; }
+}
+check_id "$app" local.radiomic.RadioMic
+check_id "$driver" local.radiomic.driver
+if pgrep -qx RadioMic; then
+    echo 'Quit RadioMic before uninstalling.' >&2; exit 1
+fi
+/bin/rm -rf "$driver" "$app"
+if pkgutil --pkg-info local.radiomic.package >/dev/null 2>&1; then
+    pkgutil --forget local.radiomic.package
+fi
+echo 'RadioMic removed. Restart your Mac to unload its audio driver.'

@@ -1,0 +1,1 @@
+Quit any previous copy of RadioMic. Restart your Mac to load the audio driver, then open RadioMic in Applications. Press Start and allow microphone access. Choose RadioMic Microphone as the input in your call app. Keep your usual speakers or headphones as the output.
