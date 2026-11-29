@@ -47,9 +47,12 @@ try {
     Invoke-Checked 'tar' @('-xzf', $SourceArchive, '-C', $stageRoot, "$sourcePrefix/audio/sysvad", "$sourcePrefix/LICENSE")
     $sourceTree = Join-Path $stageRoot $sourcePrefix
     $sysvad = Join-Path (Join-Path $sourceTree 'audio') 'sysvad'
-    $patch = Join-Path $PSScriptRoot 'sysvad.patch'
-
+    $sourcePatch = Join-Path $PSScriptRoot 'sysvad.patch'
+    $patch = Join-Path $stageRoot 'sysvad.patch'
     $utf8 = [Text.UTF8Encoding]::new($false)
+    $patchText = [IO.File]::ReadAllText($sourcePatch, $utf8).Replace("`r`n", "`n")
+    [IO.File]::WriteAllText($patch, $patchText, $utf8)
+
     foreach ($file in (Select-String -Path $patch -Pattern '^--- a/(.+)$')) {
         $relativePath = $file.Matches[0].Groups[1].Value
         $path = Join-Path $sysvad $relativePath
