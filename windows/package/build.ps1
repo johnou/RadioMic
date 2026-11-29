@@ -36,7 +36,7 @@ try {
     Copy-Item "$cargoOut\x86_64-pc-windows-msvc\release\radiomic.exe" $stage
     Push-Location $stage
     try {
-        Invoke-Checked cl @('/nologo', '/EHsc', '/std:c++17', '/O2', '/MT', '/D_WIN32_WINNT=0x0A00',
+        Invoke-Checked cl @('/nologo', '/EHsc', '/std:c++17', '/O2', '/MT', '/DUNICODE', '/D_UNICODE', '/D_WIN32_WINNT=0x0A00',
                             "$PSScriptRoot\device.cpp", '/Fedevice.exe', '/link', '/MACHINE:X64', 'setupapi.lib', 'newdev.lib', 'advapi32.lib')
     } finally { Pop-Location }
     $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
