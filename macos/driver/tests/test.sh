@@ -15,3 +15,10 @@ fi
 xcrun --sdk macosx clang "${flags[@]}" \
     "$test_dir/DriverTest.c" -framework CoreFoundation -o "$temp_dir/driver-test"
 "$temp_dir/driver-test" "$bundle"
+
+repo_dir="$(cd "$test_dir/../../.." && pwd)"
+xcrun --sdk macosx clang "${flags[@]}" -Wno-unused-parameter \
+    -I"$repo_dir/Sources/RadioIO/include" -I"$repo_dir/Sources/RadioDSP/include" \
+    "$test_dir/HandoffTest.c" "$repo_dir/Sources/RadioIO/RadioIO.c" "$repo_dir/Sources/RadioDSP/RadioDSP.c" \
+    -framework CoreFoundation -o "$temp_dir/handoff-test"
+"$temp_dir/handoff-test" "$bundle" "$repo_dir/Tests/PortableDSP/1.0.2.pcm"
