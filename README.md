@@ -1,24 +1,61 @@
 # RadioMic
 
-RadioMic sends your MacBook microphone through a two-way-radio voice effect and plays a short release click after each phrase. Callers hear both through BlackHole 2ch. A menu-bar icon opens the controls.
+RadioMic turns speech into an old handheld-radio transmission. Callers hear the voice and a short squelch when you stop talking. Both apps use the same C processor and publish **RadioMic Microphone** as a recording input.
 
-## Set up and run
+## macOS
 
-1. Use macOS 14 or later. Building from source requires Xcode 15 or later with its command-line tools.
-2. Install **BlackHole 2ch** separately. With Homebrew, run `brew install blackhole-2ch`. Alternatively, close audio apps and use the upstream 2ch installer. Restart if prompted. Check that **BlackHole 2ch** appears in Audio MIDI Setup. [BlackHole installation instructions](https://github.com/ExistentialAudio/BlackHole#installation-instructions)
-3. From the project folder, run the following commands. The first runs the tests. The second builds and signs the local app bundle.
+On an Apple silicon MacBook with macOS 14 or newer, open `dist/native/RadioMic.pkg`, approve installation, and restart when convenient to load the driver. Open **Applications → RadioMic**, press **Start**, and allow microphone access. Select **RadioMic Microphone** in your call app. Leave your headphones or speakers selected for playback.
 
-   ```sh
-   make test
-   make app
-   open dist/RadioMic.app
-   ```
+Upgrading from 1.0.2? Quit the old menu-bar app before opening the installed copy. Switch the call input from **BlackHole 2ch** to **RadioMic Microphone** once. RadioMic reuses the existing click, sensitivity and silence preferences. BlackHole can coexist with the new device.
 
-4. Click the microphone icon in the menu bar. Press **Start** and allow microphone access. Wait for **On air** and check the device names and sample rate.
-5. Open **System Settings → Sound → Input** and select **BlackHole 2ch**. Keep your speakers or headphones selected under **Output**. A calling app set to the system microphone now receives RadioMic. If it has its own microphone selector, choose **BlackHole 2ch** there. [Apple input settings](https://support.apple.com/guide/mac-help/mchlp2567/mac)
-6. When finished, press **Stop**. To use your normal microphone again, select **MacBook Pro Microphone** in **Sound → Input**. Restore the microphone in any app where you selected BlackHole directly.
+Build locally from the repository root with Xcode and its command-line tools.
 
-RadioMic starts stopped. Launch the bundle at the same location each time. Local builds use ad hoc signing. If macOS requests access again after a rebuild, allow the newly built app. To use your own signing identity, run `make app SIGN_IDENTITY="Apple Development: Your Name (TEAMID)"`.
+```sh
+make test
+make package
+open dist/native/RadioMic.pkg
+```
+
+Local builds use ad hoc signatures on the app and HAL bundle. The local installer is unsigned. A distribution build needs Developer ID identities and a saved notarytool profile. The release target signs both binaries, signs the installer, waits for notarization and staples the accepted ticket. [Apple distribution guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
+
+```sh
+make release-package \
+  SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+  INSTALLER_IDENTITY="Developer ID Installer: Your Name (TEAMID)" \
+  NOTARY_PROFILE="radiomic"
+```
+
+**Recovery.** For blocked microphone access, enable RadioMic under **System Settings → Privacy & Security → Microphone**. For a missing device, install the full package, restart, then press **Retry**. Open the laptop lid if the built-in mic is unavailable. A stopped app sends silence. To speak normally again, choose the physical mic in your call app.
+
+**Removal and rollback.** Quit RadioMic, select another input, then run the command below. Restart to unload the HAL bundle. To return to 1.0.2, reopen your saved 1.0.2 app with BlackHole 2ch selected. If you need to rebuild it, `git worktree add --detach ../RadioMic-1.0.2 701d4de` creates a separate source tree. Run `make -C ../RadioMic-1.0.2 app` there.
+
+```sh
+sudo /Applications/RadioMic.app/Contents/Resources/uninstall
+```
+
+## Windows 11 x64
+
+Install the RadioMic package, open **RadioMic** from Start, pick your microphone in the tray menu, and start processing. Choose **RadioMic Microphone** in the call app. If Windows blocks capture, enable microphone access for desktop apps under **Settings → Privacy & security → Microphone**. The installer registers one WaveRT capture endpoint. VB-CABLE is optional for other apps.
+
+Build in an x64 Visual Studio Developer PowerShell with the Windows SDK and WDK 10.0.26100.0, Git, Rust's `x86_64-pc-windows-msvc` target and Inno Setup 6.3 or later.
+
+```powershell
+.\windows\driver\Build-Driver.ps1
+cargo test --locked --manifest-path windows/app/Cargo.toml
+cmake -S Tests/PortableDSP -B dist/parity
+cmake --build dist/parity --config Release
+ctest --test-dir dist/parity -C Release --output-on-failure
+```
+
+For a development installer, supply the **test-signed driver package** from your configured test machine. The test build targets an isolated Windows driver test environment. For distribution, supply a **Microsoft-signed driver package** and an Authenticode certificate for the app and installer. The packaging script checks the catalog against the driver and INF. [Microsoft driver signing](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/driver-signing-offerings)
+
+```powershell
+.\windows\package\build.ps1 -TestPackage -DriverDir C:\RadioMic\test-signed
+.\windows\package\build.ps1 -DriverDir C:\RadioMic\release-signed `
+    -CertificateSHA1 $env:RADIOMIC_CERT -TimestampUrl $env:RADIOMIC_TIMESTAMP_URL
+```
+
+Installers appear under `dist/windows`. Quit the tray app before upgrading. To remove it, choose **Settings → Apps → Installed apps → RadioMic → Uninstall**. To roll back, uninstall the current version and run the previously signed installer.
 
 ## Adjust the sound
 
@@ -30,26 +67,24 @@ The voice effect cuts bass and emphasizes consonants. Two short reflections mode
 
 The voice stays live between phrases. The detector measures the physical mic before processing. Speech must cross the start threshold for 35 ms to arm a click. A lower release threshold keeps soft syllables in the same phrase. RadioMic synthesizes the release before streaming. Its rise and cutoff follow measurements from LukaCafuka’s recording of an ELBEX GT 410 handheld. [Reference recording](https://freesound.org/people/LukaCafuka/sounds/760245/) · [Release synthesizer](Sources/RadioDSP/RadioDSP.c)
 
-## Recover the route
+## Audio path
 
-- **Microphone access blocked** — Open **System Settings → Privacy & Security → Microphone** and enable RadioMic. Reopen the app if macOS asks, then press **Start**.
-- **BlackHole 2ch missing** — Confirm the 2ch driver appears in Audio MIDI Setup. RadioMic retries when the device appears. Use **Retry** to check immediately.
-- **Built-in mic unavailable** — Open the MacBook lid and check **Sound → Input** for the built-in microphone.
-- **On air but caller hears silence** — Check the calling app’s input device and microphone permission. In a separate recorder, select BlackHole 2ch and make a short recording.
+| Component | Responsibility |
+| --- | --- |
+| Shared C DSP | Downstream of microphone capture. Shapes the voice, detects phrase endings, and synthesizes the squelch. |
+| Mac menu-bar app and HAL plug-in | Swift selects the built-in mic and clocks a private aggregate. Stereo output goes to the driver's hidden feeder with drift correction. The public input reads timestamped 48 kHz frames. Both channels carry the processed mono signal. The driver runs in user space. |
+| Windows tray app and WaveRT driver | Rust captures with WASAPI, downmixes, processes speech and adjusts the resampling ratio using driver queue depth. The single producer writes 48 kHz mono PCM16. A kernel-mode capture driver publishes the recording endpoint. |
 
-RadioMic resolves the built-in mic and BlackHole by UID and creates a private Core Audio aggregate. The built-in microphone supplies the clock. BlackHole uses drift correction. RadioMic reads the physical mic channels and writes the mono mix to both BlackHole output channels. It requests 48 kHz when both devices support it and uses the negotiated rate. Stop releases the microphone and destroys the aggregate. Wake or device replacement builds a fresh route before processing resumes. [Apple aggregate-device clock settings](https://support.apple.com/guide/audio-midi-setup/ams094c7edb4/mac)
+## Verification
 
-## Verify on a Mac
+`make test` runs the macOS session, callback and sound tests, exercises the HAL plug-in in a host process, and compares five deterministic signals against commit `701d4de`. The portable runner checks all 480,000 samples at their original positions with tolerance of two signed 16-bit PCM counts. It alternates in-place and separate buffers across five callback sizes.
 
-| Check | Procedure | Result from development |
-| --- | --- | --- |
-| Missing driver | Press Start on a Mac without BlackHole. Check the recovery message. | M4 Pro read-only HAL check found the built-in mic and reported missing BlackHole 2ch. |
-| App launch | Open `dist/RadioMic.app` and click its menu-bar icon. | Signed arm64 bundle launched on M4 Pro. Visual control inspection timed out. |
-| Voice, release, and routing | Run `make test`. | Tests cover speech coloration at two mic levels, release pitch and timing, channel mapping, and session recovery. |
-| Aggregate creation and cleanup | Inspect the primary clock, drift correction, stream formats, and device UIDs before and after teardown. | Metadata-only check with the M4 Pro microphone and built-in speakers verified 48 kHz, mono input, stereo output, mic clock, and secondary drift correction. The private aggregate disappeared after teardown. System input and output selections stayed intact. |
-| Capture and playback isolation | Set system input to BlackHole and output to headphones. In QuickTime Player, choose **File → New Audio Recording**, then select BlackHole 2ch. Leave recording monitor volume down. Play music through headphones while speaking. Record a quiet first syllable, a brief mid-phrase pause, and a long final pause. Listen back for the first syllable, radio tone, one full click, and absence of music. | Live recording pending. |
-| Call with normal suppression | In a call using BlackHole, speak the same phrase. Ask the remote listener whether the voice and full click arrive. Record the call app, suppression setting, and their answer. | Remote listener result pending. |
-| Call with reduced suppression | Repeat the call with noise suppression reduced or disabled, if available. Record the setting and whether the listener hears the click. | Remote listener result pending. |
-| Stop, restart, and sleep | Stop mid-phrase. Check for silence at the receiver. Start again and wait silently. Repeat across sleep and wake. Verify no release sound until fresh speech ends. Check the macOS microphone indicator clears on Stop with other mic users closed. | Session transitions tested with simulated devices. Live capture pending. |
-| Permission denial | Deny the first permission request. Follow the recovery message and start again. | Denial and late permission grants tested with simulated permission responses. macOS dialog check pending. |
-| Sustained stream | Keep a BlackHole recording running for 30 minutes. Play it back for gaps. Compare voice-to-click timing at the start and end. In a call, compare end-to-end delay at both points with the receiver. | Offline callback check processed 30 minutes of synthetic audio at 48 kHz. All 900 phrases had one full click. First and last release offsets matched to the sample. All 86.4 million frames had identical left and right output. Live dropout and drift checks pending. |
+On a Mac with the driver installed, quit the menu-bar app before injecting test tones. These commands check discovery, aggregate membership, simultaneous recording, stop, restart, and producer loss.
+
+```sh
+macos/driver/tests/live.sh discover
+macos/tests/route.sh
+python3 macos/driver/tests/live-test.py
+```
+
+For a listening check, start RadioMic, open **QuickTime Player → New Audio Recording**, select **RadioMic Microphone**, and lower monitoring volume. Speak quietly, pause briefly mid-sentence, then pause longer than the configured interval. Listen for a clear first syllable and one full release. Repeat through a call app to check its noise suppression. Clean installation, upgrade, playback isolation, 30-minute real-device calls and Windows Secure Boot checks are in the [release test plan](docs/virtual-microphone-plan.md).
