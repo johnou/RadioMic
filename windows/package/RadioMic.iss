@@ -24,6 +24,7 @@ SignedUninstaller=yes
 Source: "{#Stage}\RadioMicMic.inf"; Flags: dontcopy
 Source: "{#Stage}\RadioMicMic.sys"; Flags: dontcopy
 Source: "{#Stage}\RadioMicMic.cat"; Flags: dontcopy
+Source: "{#Stage}\LICENSE.MS-PL"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\radiomic.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\device.exe"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: InstallDevice
 

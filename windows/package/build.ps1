@@ -20,6 +20,7 @@ $outputDir = [IO.Directory]::CreateDirectory($Output).FullName
 $stage = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid()))).FullName
 try {
     foreach ($ext in 'cat', 'sys', 'inf') { Copy-Item "$DriverDir\RadioMicMic.$ext" $stage }
+    Copy-Item "$PSScriptRoot\..\driver\LICENSE.MS-PL" $stage
     if (!$TestPackage) {
         foreach ($ext in 'sys', 'inf') {
             Invoke-Checked signtool @('verify', '/kp', '/c', "$stage\RadioMicMic.cat", "$stage\RadioMicMic.$ext")
