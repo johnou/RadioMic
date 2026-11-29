@@ -39,6 +39,7 @@ Filename: "{app}\radiomic.exe"; Description: "Open RadioMic"; Flags: postinstall
 const
   DeviceRestartRequired = 3010;
   DeviceRetryAfterRestart = 3017;
+  CertUntrustedRoot = -2146762487;  { CERT_E_UNTRUSTEDROOT as a signed exit code }
 
 var
   PrepareStarted: Boolean;
@@ -60,6 +61,15 @@ end;
 
 function DeviceError(Status: Integer): String;
 begin
+#ifndef ReleaseSigning
+  if Status = CertUntrustedRoot then begin
+    Result := 'Windows does not trust the test driver certificate (0x800B0109). ' +
+      'On your Windows test PC, import the public signing certificate from this build ' +
+      'into both Local Machine stores: Trusted Root Certification Authorities and Trusted Publishers. ' +
+      'Then run setup again.';
+    Exit;
+  end;
+#endif
   Result := Format('RadioMic device setup failed (0x%x). See Windows\INF\setupapi.dev.log.', [Status]);
 end;
 

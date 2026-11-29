@@ -95,4 +95,15 @@ For a listening check, start RadioMic, open **QuickTime Player → New Audio Rec
 
 Run the **Build installers** workflow manually from the GitHub Actions tab to build and upload installers. The macOS package uses ad hoc app and driver signatures and has no installer signature or notarization.
 
-The Windows artifact is a development installer. Each run creates a new self-signed certificate and includes its public certificate alongside the installer. To install it on a Windows test machine, trust that certificate for the local machine and enable Windows test-signing mode. Secure Boot policy can prevent test-signing mode. Public distribution requires a Microsoft-signed driver and a signed release installer. [Microsoft test-signing documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/the-testsigning-boot-configuration-option)
+The Windows artifact is a development installer. Each workflow run signs its driver with a new test certificate. If setup reports `0x800B0109`, Windows does not trust the signing root. Download and extract the full `RadioMic-windows-x64-test-signed` artifact from the RadioMic Actions run that produced your installer.
+
+On your Windows **test PC**, open PowerShell as Administrator in the extracted artifact's top-level folder. Import that build's certificate into both Local Machine stores, then rerun setup. [Microsoft test certificate instructions](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/installing-a-test-certificate-on-a-test-computer)
+
+```powershell
+$cert = (Resolve-Path '.\windows\driver\dist\RadioMic-CI-Test.cer' -ErrorAction Stop).Path
+Import-Certificate -FilePath $cert -CertStoreLocation Cert:\LocalMachine\Root -ErrorAction Stop
+Import-Certificate -FilePath $cert -CertStoreLocation Cert:\LocalMachine\TrustedPublisher -ErrorAction Stop
+& '.\dist\windows\RadioMic-test-x64.exe'
+```
+
+Loading this driver also requires Windows test-signing mode and a restart after enabling it. Secure Boot policy can block test-signing mode. For a regular Windows PC with Secure Boot enabled, use a release with a Microsoft-signed driver. [Microsoft test-signing documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/the-testsigning-boot-configuration-option)
