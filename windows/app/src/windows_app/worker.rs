@@ -160,7 +160,6 @@ struct Route {
     last_audio: Instant,
     last_feedback: Option<Instant>,
     activity: Status,
-    readers: u32,
     empty: bool,
     _priority: Option<AudioPriority>,
 }
@@ -209,7 +208,6 @@ impl Route {
             last_audio: Instant::now(),
             last_feedback: None,
             activity: Status::WaitingForAudio,
-            readers: 0,
             empty: true,
             _priority: AudioPriority::acquire(),
         })
@@ -242,26 +240,29 @@ impl Route {
             let elapsed = self
                 .last_feedback
                 .map_or(FEEDBACK, |last| now.duration_since(last));
-            if elapsed >= FEEDBACK {
+            // Prime before sending the first speech packet. While idle, a recorder can
+            // join between scheduled feedback checks.
+            if !self.pcm.has_reader() || elapsed >= FEEDBACK {
                 self.last_feedback = Some(now);
                 let status = self.producer.status().map_err(producer_failure)?;
-                let prime = self.pcm.clock.observe(
+                let prime = self.pcm.observe_queue(
                     status.queued,
                     status.target,
                     status.readers,
                     elapsed.min(EMPTY).as_secs_f64(),
                 );
                 self.producer.prime(prime).map_err(producer_failure)?;
-                self.readers = status.readers;
             }
             self.dsp.process(frames.mono);
-            self.pcm
-                .push(frames.mono, |packet| self.producer.write(packet))
-                .map_err(producer_failure)?;
+            if self.pcm.has_reader() {
+                self.pcm
+                    .push(frames.mono, |packet| self.producer.write(packet))
+                    .map_err(producer_failure)?;
+            }
         }
         self.activity = if self.empty {
             Status::WaitingForAudio
-        } else if self.readers == 0 {
+        } else if !self.pcm.has_reader() {
             Status::Ready
         } else {
             Status::OnAir
