@@ -90,3 +90,9 @@ python3 macos/driver/tests/live-test.py
 ```
 
 For a listening check, start RadioMic, open **QuickTime Player → New Audio Recording**, select **RadioMic Microphone**, and lower monitoring volume. Speak quietly, pause briefly mid-sentence, then pause longer than the configured interval. Listen for a clear first syllable and one full release. Repeat through a call app to check its noise suppression. Clean installation, upgrade, playback isolation, 30-minute real-device calls and Windows Secure Boot checks are in the [release test plan](docs/virtual-microphone-plan.md).
+
+## GitHub Actions installers
+
+Pushes to `main`, pull requests and manual runs build installers and upload them as workflow artifacts. The macOS package uses ad hoc app and driver signatures and has no installer signature or notarization.
+
+The Windows artifact is a development installer. Each run creates a new self-signed certificate and includes its public certificate alongside the installer. To install it on a Windows test machine, trust that certificate for the local machine and enable Windows test-signing mode. Secure Boot policy can prevent test-signing mode. Public distribution requires a Microsoft-signed driver and a signed release installer. [Microsoft test-signing documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/the-testsigning-boot-configuration-option)
