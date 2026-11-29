@@ -79,6 +79,72 @@ final class RadioDSPTests: XCTestCase {
         }
     }
 
+    func testReleaseHasNoSustainedPitchInAudibleWindows() throws {
+        for rate in [44_100, 48_000, 96_000] {
+            let input = tone(0.15, rate: rate) + quiet(0.75, rate: rate)
+            let mix = try render(input, rate: rate, blocks: unevenBlocks)
+            let voice = try render(input, rate: rate, click: false, blocks: [128])
+            let burst = try XCTUnwrap(releases(mix, voice: voice, rate: rate).first)
+            let release = burst.map { Double(mix[$0] - voice[$0]) }
+            let width = rate / 100
+            XCTAssertGreaterThanOrEqual(release.count, width)
+            guard release.count >= width else { continue }
+            // Measuring 10 ms at a time also catches a sliding beep whose pitch
+            // would spread across many frequencies in a spectrum of the whole release.
+            let starts = stride(from: 0, through: release.count - width, by: width / 2)
+            let windows = starts.map { Array(release[$0..<($0 + width)]) }
+            let energies = windows.map { $0.reduce(0.0) { $0 + $1 * $1 } }
+            let loudest = try XCTUnwrap(energies.max())
+            XCTAssertGreaterThan(loudest, 0)
+            for (samples, energy) in zip(windows, energies) where energy >= loudest * 0.05 {
+                var peakFraction = 0.0
+                for frequency in stride(from: 500.0, through: 3_000.0, by: 50.0) {
+                    let amplitude = toneAmplitude(samples, rate: rate, frequency: frequency)
+                    peakFraction = max(peakFraction, amplitude * amplitude * Double(width) / (2 * energy))
+                }
+                XCTAssertLessThan(peakFraction, 0.55, "Single pitch dominates release at \(rate) Hz")
+            }
+        }
+    }
+
+    private func toneAmplitude(_ samples: [Double], rate: Int, frequency: Double) -> Double {
+        let radians = 2 * Double.pi * frequency / Double(rate)
+        var real = 0.0
+        var imaginary = 0.0
+        for (index, sample) in samples.enumerated() {
+            real += sample * cos(radians * Double(index))
+            imaginary += sample * sin(radians * Double(index))
+        }
+        return 2 * hypot(real, imaginary) / Double(samples.count)
+    }
+
+    func testRadioColorationAtSoftAndConversationalLevels() throws {
+        let rate = 48_000
+        let frequencies = [270.0, 830.0, 1_610.0]
+        for peak in [0.05, 0.15] {
+            // Simultaneous tones keep all three bands under the same compressor gain.
+            let input = (0..<(rate / 4)).map { index in
+                let time = Double(index) / Double(rate)
+                return Float(peak / 3 * frequencies.reduce(0.0) { $0 + cos(2 * .pi * $1 * time) })
+            }
+            let mix = try render(input, rate: rate, click: false, blocks: unevenBlocks)
+            let steady = mix.suffix(rate / 10).map(Double.init)
+            let bass = toneAmplitude(steady, rate: rate, frequency: frequencies[0])
+            let mids = toneAmplitude(steady, rate: rate, frequency: frequencies[1])
+            let presence = toneAmplitude(steady, rate: rate, frequency: frequencies[2])
+            XCTAssertGreaterThan(mids, 0.001)
+            XCTAssertLessThan(bass, mids * 0.4)
+            XCTAssertGreaterThan(presence, mids * 1.15)
+
+            let note = tone(0.25, rate: rate, frequency: 600, level: peak)
+            let driven = try render(note, rate: rate, click: false, blocks: unevenBlocks)
+            let tail = driven.suffix(rate / 10).map(Double.init)
+            let fundamental = toneAmplitude(tail, rate: rate, frequency: 600)
+            let thirdHarmonic = toneAmplitude(tail, rate: rate, frequency: 1_800)
+            XCTAssertGreaterThan(thirdHarmonic, fundamental * 0.02)
+        }
+    }
+
     func testStartupSilenceAndShortImpulseNeverArmClick() throws {
         let rate = 44_100
         let idle = quiet(2.0, rate: rate)

@@ -22,11 +22,13 @@ RadioMic starts stopped. Launch the bundle at the same location each time. Local
 
 ## Adjust the sound
 
-- **End-of-talk click** mixes a 60 ms electronic release into the outgoing audio. Turning it off preserves the radio voice.
+- **End-of-talk click** adds a 60 ms switch click, burst of radio static, and closing clack. Turning it off preserves the radio voice.
 - **Detection sensitivity** sets the speech threshold. Move right for a quieter voice. Move left if background noise keeps triggering clicks. The initial threshold is −42 dBFS RMS.
 - **Silence interval** sets the pause that ends a phrase. The default is 450 ms. Increase it if you hear clicks between words.
 
-The processor keeps the voice path open between phrases. It measures the physical mic before the 300 Hz high-pass filter, 3 kHz low-pass filter, saturation, and click mix. Speech must cross the start threshold for 35 ms to arm a click. A lower release threshold keeps soft syllables in the same phrase. The original release sound is synthesized before streaming. To change its timbre, edit `renderClick` in [RadioDSP.c](Sources/RadioDSP/RadioDSP.c).
+The voice effect cuts bass, emphasizes consonants around 1.6 kHz, and rolls off treble through a 2.45 kHz speaker filter. Compression and saturation give quiet speech the same rough edge as louder speech.
+
+The voice stays live between phrases. The detector measures the physical mic before processing. Speech must cross the start threshold for 35 ms to arm a click. A lower release threshold keeps soft syllables in the same phrase. RadioMic synthesizes the release before streaming. To change its timbre, edit `renderClick` in [RadioDSP.c](Sources/RadioDSP/RadioDSP.c).
 
 ## Recover the route
 
@@ -43,7 +45,7 @@ RadioMic resolves the built-in mic and BlackHole by UID and creates a private Co
 | --- | --- | --- |
 | Missing driver | Press Start on a Mac without BlackHole. Check the recovery message. | M4 Pro read-only HAL check found the built-in mic and reported missing BlackHole 2ch. |
 | App launch | Open `dist/RadioMic.app` and click its menu-bar icon. | Signed arm64 bundle launched on M4 Pro. Visual control inspection timed out. |
-| Phrase timing and routing | Run `make test`. | 13 tests passed on Apple M4 Pro. Tests use generated mic samples, synthetic device buffers, and simulated session events. |
+| Voice, release, and routing | Run `make test`. | Tests cover speech coloration at two mic levels, release pitch and timing, channel mapping, and session recovery. |
 | Aggregate creation and cleanup | Inspect the primary clock, drift correction, stream formats, and device UIDs before and after teardown. | Metadata-only check with the M4 Pro microphone and built-in speakers verified 48 kHz, mono input, stereo output, mic clock, and secondary drift correction. The private aggregate disappeared after teardown. System input and output selections stayed intact. |
 | Capture and playback isolation | Set system input to BlackHole and output to headphones. In QuickTime Player, choose **File → New Audio Recording**, then select BlackHole 2ch. Leave recording monitor volume down. Play music through headphones while speaking. Record a quiet first syllable, a brief mid-phrase pause, and a long final pause. Listen back for the first syllable, radio tone, one full click, and absence of music. | Live recording pending. |
 | Call with normal suppression | In a call using BlackHole, speak the same phrase. Ask the remote listener whether the voice and full click arrive. Record the call app, suppression setting, and their answer. | Remote listener result pending. |
