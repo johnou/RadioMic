@@ -59,10 +59,11 @@ jobs:
           $driver = (Resolve-Path windows/driver/dist).Path
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=RadioMic CI Test" -CertStoreLocation Cert:\CurrentUser\My
           Export-Certificate -Cert $cert -FilePath "$driver\RadioMic-CI-Test.cer" | Out-Null
-          certutil -user -f -addstore Root "$driver\RadioMic-CI-Test.cer"
-          if ($LASTEXITCODE -ne 0) { throw 'Root certificate import failed' }
-          certutil -user -f -addstore TrustedPublisher "$driver\RadioMic-CI-Test.cer"
-          if ($LASTEXITCODE -ne 0) { throw 'Publisher certificate import failed' }
+          Write-Host 'Importing test certificate into local-machine Root store'
+          Import-Certificate -FilePath "$driver\RadioMic-CI-Test.cer" -CertStoreLocation Cert:\LocalMachine\Root -Confirm:$false | Out-Null
+          Write-Host 'Importing test certificate into local-machine TrustedPublisher store'
+          Import-Certificate -FilePath "$driver\RadioMic-CI-Test.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPublisher -Confirm:$false | Out-Null
+          Write-Host 'Test certificate trusted on this runner'
           "RADIOMIC_TEST_CERT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Sign driver and build installer
         timeout-minutes: 15
