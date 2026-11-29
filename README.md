@@ -35,7 +35,9 @@ sudo /Applications/RadioMic.app/Contents/Resources/uninstall
 
 ## Windows 11 x64
 
-Install the RadioMic package, open **RadioMic** from Start, pick your microphone in the tray menu, and start processing. Choose **RadioMic Microphone** in the call app. If Windows blocks capture, enable microphone access for desktop apps under **Settings → Privacy & security → Microphone**. The installer registers one WaveRT capture endpoint. VB-CABLE is optional for other apps.
+Windows builds are experimental. Source and packaging tools are available locally. A public installer requires Microsoft driver signing and hardware qualification.
+
+Install the RadioMic package, open **RadioMic** from Start, pick your microphone in the tray menu, and start processing. Choose **RadioMic Microphone** in the call app. If Windows blocks capture, enable microphone access for desktop apps under **Settings → Privacy & security → Microphone**. The installer registers one WaveRT capture endpoint. RadioMic needs no virtual cable utility.
 
 Build in an x64 Visual Studio Developer PowerShell with the Windows SDK and WDK 10.0.26100.0, Git, Rust's `x86_64-pc-windows-msvc` target and Inno Setup 6.3 or later.
 

@@ -52,3 +52,17 @@ Let the user pick a physical mic and save its WASAPI endpoint ID. Exclude RadioM
 | Windows distribution | Test install, upgrade, rollback, and removal with Secure Boot and Memory Integrity enabled on a physical x64 PC. Budget for Hardware Dev Center enrollment, signing credentials, HLK testing, and Microsoft release signing. [Microsoft signing options](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/driver-signing-offerings) |
 
 Release macOS once its gates pass. Release Windows once its hardware and signing gates pass. Keep the 1.0.2 fixtures as the common sound reference for both.
+
+
+## Local implementation results
+
+| Check | Result |
+| --- | --- |
+| Shared sound | All five 1.0.2 fixtures passed on Apple silicon and with an x64 Windows executable under Wine. Inputs cover quiet and loud voiced signals, a 200 ms pause, separated phrases, and sustained silence. |
+| Packaged Mac audio path | Two clients of the extracted, signed HAL bundle each received 582,000 sample frames from the production callback. Both matched the 1.0.2 PCM16 reference exactly and returned silence across producer stop and restart. This used an in-process driver host. |
+| Mac installer | Built arm64 app and HAL bundle, verified their ad hoc signatures after package extraction, and confirmed macOS Installer selected the payload on the startup volume. System installation, Core Audio discovery, a real call, and uninstall still need a live run. |
+| Windows app and driver | Linked x64 GUI executable, PnP setup helper, endpoint test utility, and native WaveRT driver. The cross-build used the 26100 SDK and WDK, with an equivalent explicit enum base in a scratch KMDF header for Clang. The Windows 26100 INF validator accepted the shipped INF and rejected a malformed control under Wine. |
+| Windows timing | Four simulated 30-minute runs at 44.1 and 48 kHz with ±500 ppm clock skew and two readers produced zero steady-state underruns or overflows. The largest first-to-last marker delay change was 4.77 ms. Hardware scheduling and real calls remain open. |
+| Windows packaging | Inno Setup compiled the installer script using an intentionally invalid catalog as a packaging fixture. Production packaging checks the catalog against both the INF and SYS. Distribution still needs a Microsoft-signed driver and a native x64 install, upgrade and uninstall run. |
+
+For live Windows checks, the [driver test instructions](../windows/driver/README.md) cover simultaneous recording, producer death, writer exclusion, and session changes. For the Mac package and the aggregate-route probe, see [setup and verification](../README.md).
