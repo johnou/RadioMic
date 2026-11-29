@@ -76,7 +76,7 @@ final class HALRoute {
         let feeder = try HAL.device(for: feederUID)
         let publicMic = try HAL.device(for: publicUID)
         guard feeder != unknown, publicMic != unknown,
-              try HAL.bufferWidths(publicMic, HAL.input).reduce(0, +) == 1 else {
+              try HAL.bufferWidths(publicMic, HAL.input).contains(where: { $0 > 0 }) else {
             throw RouteError("RadioMic Microphone unavailable. Install the RadioMic package, restart your Mac, then press Retry.")
         }
         let micName = try HAL.object(mic, kAudioObjectPropertyName, as: String.self)
